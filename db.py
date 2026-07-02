@@ -1,0 +1,393 @@
+import sqlite3
+import os
+from datetime import datetime
+from contextlib import contextmanager
+from typing import Optional, Any
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.getenv("CRM_DB_PATH", "crm.db"))
+
+
+def _get_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+@contextmanager
+def get_conn():
+    conn = _get_conn()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db():
+    with _get_conn() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS leads (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_title     TEXT NOT NULL,
+                event_organizer TEXT NOT NULL DEFAULT '',
+                scraper_post_id INTEGER,
+                source_filename TEXT,
+
+                current_phone   TEXT,
+                current_name    TEXT,
+                current_role    TEXT,
+
+                location        TEXT,
+                timeline_str    TEXT,
+                ig_link         TEXT,
+                emails          TEXT,
+                contact_persons TEXT,
+
+                pipeline_stage  TEXT NOT NULL DEFAULT 'LEAD',
+                last_contact    TEXT,
+                follow_up_due   TEXT,
+                notes           TEXT,
+                metadata_json   TEXT DEFAULT '{}',
+
+                created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads(pipeline_stage);
+            CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(current_phone);
+            CREATE INDEX IF NOT EXISTS idx_leads_title ON leads(event_title);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_scraper_post ON leads(scraper_post_id) WHERE scraper_post_id IS NOT NULL;
+
+            CREATE TABLE IF NOT EXISTS lead_chats (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                lead_id         INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                message         TEXT NOT NULL,
+                is_outgoing     INTEGER NOT NULL DEFAULT 1,
+                is_llm_generated INTEGER NOT NULL DEFAULT 0,
+                sent_via_wa     INTEGER NOT NULL DEFAULT 0,
+                template_id     TEXT,
+                timestamp       TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_chats_lead ON lead_chats(lead_id);
+            CREATE INDEX IF NOT EXISTS idx_chats_ts ON lead_chats(timestamp);
+
+            CREATE TABLE IF NOT EXISTS contact_nodes (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                lead_id     INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                parent_id   INTEGER REFERENCES contact_nodes(id) ON DELETE SET NULL,
+
+                name        TEXT,
+                phone       TEXT NOT NULL,
+                role        TEXT,
+                year        INTEGER,
+                is_first_hand INTEGER NOT NULL DEFAULT 0,
+                notes       TEXT,
+
+                added_at    TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_contacts_lead ON contact_nodes(lead_id);
+            CREATE INDEX IF NOT EXISTS idx_contacts_parent ON contact_nodes(parent_id);
+
+            CREATE TABLE IF NOT EXISTS message_templates (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                name        TEXT NOT NULL UNIQUE,
+                category    TEXT NOT NULL,
+                message     TEXT NOT NULL,
+                variables   TEXT NOT NULL DEFAULT '[]',
+                llm_context TEXT,
+                enabled     INTEGER NOT NULL DEFAULT 1,
+
+                created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_templates_category ON message_templates(category);
+
+            CREATE TABLE IF NOT EXISTS sync_log (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                synced_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                posts_total INTEGER NOT NULL DEFAULT 0,
+                posts_imported INTEGER NOT NULL DEFAULT 0,
+                posts_skipped  INTEGER NOT NULL DEFAULT 0,
+                posts_no_phone INTEGER NOT NULL DEFAULT 0,
+                status      TEXT NOT NULL DEFAULT 'ok',
+                error_msg   TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS internal_id_map (
+                internal_id  TEXT PRIMARY KEY,
+                lead_id      INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                lead_phone   TEXT,
+                source       TEXT NOT NULL DEFAULT 'auto',  -- auto | manual
+                first_seen   TEXT NOT NULL DEFAULT (datetime('now')),
+                last_seen    TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_iim_lead ON internal_id_map(lead_id);
+        """)
+
+
+# ─── LEAD CRUD ───────────────────────────────────────────────
+
+def list_leads(
+    stage: Optional[str] = None,
+    search: Optional[str] = None,
+    order_by: str = "created_at DESC",
+    limit: int = 500,
+    offset: int = 0,
+) -> list[dict]:
+    clauses: list[str] = []
+    params: list[Any] = []
+
+    if stage and stage != "ALL":
+        clauses.append("pipeline_stage = ?")
+        params.append(stage)
+    if search:
+        clauses.append("(event_title LIKE ? OR event_organizer LIKE ? OR current_phone LIKE ?)")
+        like = f"%{search}%"
+        params.extend([like, like, like])
+
+    where = "WHERE " + " AND ".join(clauses) if clauses else ""
+    sql = f"SELECT * FROM leads {where} ORDER BY {order_by} LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
+
+    with get_conn() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_lead(lead_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def create_lead(data: dict) -> dict:
+    data["created_at"] = datetime.now().isoformat()
+    data["updated_at"] = data["created_at"]
+    data.setdefault("pipeline_stage", "LEAD")
+    data.setdefault("event_organizer", "")
+    data.setdefault("metadata_json", "{}")
+
+    columns = ", ".join(data.keys())
+    placeholders = ", ".join("?" for _ in data)
+    values = list(data.values())
+
+    with get_conn() as conn:
+        cur = conn.execute(f"INSERT INTO leads ({columns}) VALUES ({placeholders})", values)
+        data["id"] = cur.lastrowid
+    return data
+
+
+def update_lead(lead_id: int, data: dict) -> Optional[dict]:
+    data["updated_at"] = datetime.now().isoformat()
+    sets = ", ".join(f"{k} = ?" for k in data)
+    values = list(data.values()) + [lead_id]
+
+    with get_conn() as conn:
+        conn.execute(f"UPDATE leads SET {sets} WHERE id = ?", values)
+    return get_lead(lead_id)
+
+
+def delete_lead(lead_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM leads WHERE id = ?", (lead_id,))
+    return cur.rowcount > 0
+
+
+def get_lead_by_scraper_post(scraper_post_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM leads WHERE scraper_post_id = ?", (scraper_post_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+# ─── CHAT CRUD ────────────────────────────────────────────────
+
+def list_chats(lead_id: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM lead_chats WHERE lead_id = ? ORDER BY timestamp ASC",
+            (lead_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_chat(lead_id: int, message: str, is_outgoing: bool = True,
+             is_llm: bool = False, sent_wa: bool = False,
+             template_id: Optional[str] = None) -> dict:
+    with get_conn() as conn:
+        # Dedup: skip if same lead+msg+direction within last 60s
+        cur = conn.execute(
+            """SELECT id FROM lead_chats
+               WHERE lead_id=? AND message=? AND is_outgoing=?
+               AND timestamp >= datetime('now','-1 minute')
+               LIMIT 1""",
+            (lead_id, message, int(is_outgoing)),
+        )
+        if cur.fetchone():
+            return {"id": -1, "skipped": True}  # duplicate, skip
+        
+        cur = conn.execute(
+            """INSERT INTO lead_chats (lead_id, message, is_outgoing, is_llm_generated, sent_via_wa, template_id)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (lead_id, message, int(is_outgoing), int(is_llm), int(sent_wa), template_id),
+        )
+        row = conn.execute("SELECT * FROM lead_chats WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+# ─── CONTACT CHAIN CRUD ───────────────────────────────────────
+
+def list_contact_nodes(lead_id: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM contact_nodes WHERE lead_id = ? ORDER BY id ASC",
+            (lead_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_contact_node(lead_id: int, phone: str, parent_id: Optional[int] = None,
+                     name: Optional[str] = None, role: Optional[str] = None,
+                     year: Optional[int] = None, is_first_hand: bool = False,
+                     notes: Optional[str] = None) -> dict:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO contact_nodes (lead_id, parent_id, name, phone, role, year, is_first_hand, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (lead_id, parent_id, name, phone, role, year, int(is_first_hand), notes),
+        )
+        row = conn.execute("SELECT * FROM contact_nodes WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def update_contact_node(node_id: int, data: dict) -> Optional[dict]:
+    sets = ", ".join(f"{k} = ?" for k in data)
+    values = list(data.values()) + [node_id]
+    with get_conn() as conn:
+        conn.execute(f"UPDATE contact_nodes SET {sets} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM contact_nodes WHERE id = ?", (node_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_contact_node(node_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM contact_nodes WHERE id = ?", (node_id,))
+    return cur.rowcount > 0
+
+
+# ─── TEMPLATE CRUD ────────────────────────────────────────────
+
+def list_templates(category: Optional[str] = None) -> list[dict]:
+    if category:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM message_templates WHERE enabled = 1 AND category = ? ORDER BY id",
+                (category,),
+            ).fetchall()
+    else:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM message_templates WHERE enabled = 1 ORDER BY category, id"
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_template(template_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM message_templates WHERE id = ?", (template_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def create_template(data: dict) -> dict:
+    data.setdefault("variables", "[]")
+    with get_conn() as conn:
+        cols = ", ".join(data.keys())
+        placeholders = ", ".join("?" for _ in data)
+        cur = conn.execute(f"INSERT INTO message_templates ({cols}) VALUES ({placeholders})", list(data.values()))
+        row = conn.execute("SELECT * FROM message_templates WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+# ─── INTERNAL ID MAPPING ─────────────────────────────────────
+
+def get_lead_by_internal_id(internal_id: str) -> Optional[dict]:
+    """Look up a lead by WhatsApp internal ID. Returns lead dict or None."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT l.* FROM leads l
+               JOIN internal_id_map m ON m.lead_id = l.id
+               WHERE m.internal_id = ?""",
+            (internal_id,),
+        ).fetchone()
+        if row:
+            # Update last_seen
+            conn.execute(
+                "UPDATE internal_id_map SET last_seen = datetime('now') WHERE internal_id = ?",
+                (internal_id,),
+            )
+        return dict(row) if row else None
+
+
+def map_internal_id(internal_id: str, lead_id: int, lead_phone: str = "", source: str = "auto") -> None:
+    """Persist mapping: WhatsApp internal ID → lead."""
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO internal_id_map (internal_id, lead_id, lead_phone, source, last_seen)
+               VALUES (?, ?, ?, ?, datetime('now'))""",
+            (internal_id, lead_id, lead_phone, source),
+        )
+
+
+def get_pending_leads(phone_numbers: list[str], minutes: int = 5) -> list[dict]:
+    """Get leads we recently sent to (by phone), expecting a reply."""
+    with get_conn() as conn:
+        placeholders = ",".join("?" for _ in phone_numbers)
+        rows = conn.execute(
+            f"""SELECT * FROM leads
+                WHERE current_phone IN ({placeholders})
+                  AND last_contact IS NOT NULL
+                  AND last_contact >= datetime('now', ?)
+                ORDER BY last_contact DESC""",
+            [*phone_numbers, f"-{minutes} minutes"],
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_all_mappings() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM internal_id_map ORDER BY last_seen DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+# ─── SYNC LOG ─────────────────────────────────────────────────
+
+def add_sync_log(total: int, imported: int, skipped: int, no_phone: int,
+                 status: str = "ok", error_msg: Optional[str] = None) -> dict:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO sync_log (posts_total, posts_imported, posts_skipped, posts_no_phone, status, error_msg)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (total, imported, skipped, no_phone, status, error_msg),
+        )
+        row = conn.execute("SELECT * FROM sync_log WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def get_last_sync() -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM sync_log ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(row) if row else None

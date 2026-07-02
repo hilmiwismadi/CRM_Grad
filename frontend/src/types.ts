@@ -1,0 +1,102 @@
+export interface Lead {
+  id: number;
+  event_title: string;
+  event_organizer: string;
+  current_phone: string;
+  current_name: string;
+  pipeline_stage: PipelineStage;
+  last_contact: string | null;
+  follow_up_due: string | null;
+  notes: string | null;
+  location: string | null;
+  timeline_str: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PipelineStage =
+  | "LEAD"
+  | "FIRST_CONTACT"
+  | "CONTACT_HUNT"
+  | "NEGOTIATION"
+  | "PORTFOLIO_SENT"
+  | "MEETING_SETUP"
+  | "DEAL"
+  | "GHOSTED"
+  | "REJECTED"
+  | "NEXT_YEAR"
+  | "TODO"
+  | "FOLLOW_UP";
+
+export const PIPELINE_STAGES: PipelineStage[] = [
+  "LEAD", "FIRST_CONTACT", "CONTACT_HUNT", "NEGOTIATION",
+  "PORTFOLIO_SENT", "MEETING_SETUP", "DEAL",
+  "GHOSTED", "REJECTED", "NEXT_YEAR",
+  "TODO", "FOLLOW_UP",
+];
+
+export const STAGE_EMOJI: Record<PipelineStage, string> = {
+  LEAD: "🔵", FIRST_CONTACT: "🟡", CONTACT_HUNT: "🟠",
+  NEGOTIATION: "🟣", PORTFOLIO_SENT: "🔷",
+  MEETING_SETUP: "🟢", DEAL: "✅",
+  GHOSTED: "⚫", REJECTED: "🔴", NEXT_YEAR: "⚪",
+  TODO: "📌", FOLLOW_UP: "📋",
+};
+
+export const ACTIVE_STAGES: Set<PipelineStage> = new Set([
+  "LEAD", "FIRST_CONTACT", "CONTACT_HUNT", "NEGOTIATION",
+  "PORTFOLIO_SENT", "MEETING_SETUP",
+]);
+
+export interface Chat {
+  id: number;
+  lead_id: number;
+  message: string;
+  is_outgoing: boolean;
+  is_llm_generated: boolean;
+  sent_via_wa: boolean;
+  template_id: string | null;
+  timestamp: string;
+}
+
+export interface Template {
+  id: number;
+  name: string;
+  category: string;
+  message: string;
+  variables: string;
+  llm_context: string | null;
+  enabled: boolean;
+}
+
+export interface ContactNode {
+  id: number;
+  lead_id: number;
+  parent_id: number | null;
+  name: string | null;
+  phone: string;
+  role: string | null;
+  year: number | null;
+  is_first_hand: boolean;
+  notes: string | null;
+}
+
+export interface WaStatus {
+  state: "ready" | "initializing" | "disconnected" | "error" | "unknown";
+  message?: string;
+  whitelistCount?: number;
+}
+
+export interface SyncLog {
+  synced_at: string;
+  posts_imported: number;
+  posts_skipped: number;
+  posts_no_phone: number;
+  posts_total: number;
+}
+
+export interface Conversation {
+  lead: Lead;
+  lastChat: Chat | null;
+  unread: number;
+}
