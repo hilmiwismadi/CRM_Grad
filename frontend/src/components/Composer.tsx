@@ -43,7 +43,7 @@ export default function Composer({ lead, templates, onSend, onDraft }: Props) {
     if (!selectedTpl) return
     setGenerating(true)
     try {
-      const chats = await api.listChats(lead.id)
+      const chats = await api.listChats(lead.id, lead.current_phone || undefined)
       const result = await api.generateReply(selectedTpl.id, lead.id, chats)
       setMessage(result.reply)
     } catch { /* fallback to template */ }

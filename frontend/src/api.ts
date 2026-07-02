@@ -34,8 +34,8 @@ export const api = {
   updateLead: (id: number, data: Partial<Lead>) =>
     post<Lead>(`/leads/${id}`, data),
 
-  listChats: (leadId: number) =>
-    get<Chat[]>(`/leads/${leadId}/chats`),
+  listChats: (leadId: number, contactPhone?: string) =>
+    get<Chat[]>(`/leads/${leadId}/chats?contact_phone=${encodeURIComponent(contactPhone || '')}`),
 
   listContactNodes: (leadId: number) =>
     get<ContactNode[]>(`/leads/${leadId}/contacts`),

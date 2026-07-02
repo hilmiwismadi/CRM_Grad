@@ -34,6 +34,11 @@ def get_conn():
 
 def init_db():
     with _get_conn() as conn:
+        # Migrations for existing databases (must run before CREATE INDEX)
+        try:
+            conn.execute("ALTER TABLE lead_chats ADD COLUMN contact_phone TEXT")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS leads (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,11 +80,13 @@ def init_db():
                 is_llm_generated INTEGER NOT NULL DEFAULT 0,
                 sent_via_wa     INTEGER NOT NULL DEFAULT 0,
                 template_id     TEXT,
+                contact_phone   TEXT,
                 timestamp       TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
             CREATE INDEX IF NOT EXISTS idx_chats_lead ON lead_chats(lead_id);
             CREATE INDEX IF NOT EXISTS idx_chats_ts ON lead_chats(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_chats_phone ON lead_chats(contact_phone);
 
             CREATE TABLE IF NOT EXISTS contact_nodes (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -136,7 +143,6 @@ def init_db():
 
             CREATE INDEX IF NOT EXISTS idx_iim_lead ON internal_id_map(lead_id);
         """)
-
 
 # ─── LEAD CRUD ───────────────────────────────────────────────
 
@@ -216,18 +222,29 @@ def get_lead_by_scraper_post(scraper_post_id: int) -> Optional[dict]:
 
 # ─── CHAT CRUD ────────────────────────────────────────────────
 
-def list_chats(lead_id: int) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM lead_chats WHERE lead_id = ? ORDER BY timestamp ASC",
-            (lead_id,),
-        ).fetchall()
+def list_chats(lead_id: int, contact_phone: Optional[str] = None) -> list[dict]:
+    if contact_phone:
+        with get_conn() as conn:
+            rows = conn.execute(
+                """SELECT * FROM lead_chats
+                   WHERE lead_id = ?
+                   AND (contact_phone = ? OR template_id = 'system')
+                   ORDER BY timestamp ASC""",
+                (lead_id, contact_phone),
+            ).fetchall()
+    else:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM lead_chats WHERE lead_id = ? ORDER BY timestamp ASC",
+                (lead_id,),
+            ).fetchall()
     return [dict(r) for r in rows]
 
 
 def add_chat(lead_id: int, message: str, is_outgoing: bool = True,
              is_llm: bool = False, sent_wa: bool = False,
-             template_id: Optional[str] = None) -> dict:
+             template_id: Optional[str] = None,
+             contact_phone: Optional[str] = None) -> dict:
     with get_conn() as conn:
         # Dedup: skip if same lead+msg+direction within last 60s
         cur = conn.execute(
@@ -241,9 +258,9 @@ def add_chat(lead_id: int, message: str, is_outgoing: bool = True,
             return {"id": -1, "skipped": True}  # duplicate, skip
         
         cur = conn.execute(
-            """INSERT INTO lead_chats (lead_id, message, is_outgoing, is_llm_generated, sent_via_wa, template_id)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (lead_id, message, int(is_outgoing), int(is_llm), int(sent_wa), template_id),
+            """INSERT INTO lead_chats (lead_id, message, is_outgoing, is_llm_generated, sent_via_wa, template_id, contact_phone)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (lead_id, message, int(is_outgoing), int(is_llm), int(sent_wa), template_id, contact_phone),
         )
         row = conn.execute("SELECT * FROM lead_chats WHERE id = ?", (cur.lastrowid,)).fetchone()
     return dict(row)
@@ -343,13 +360,24 @@ def get_lead_by_internal_id(internal_id: str) -> Optional[dict]:
 
 
 def map_internal_id(internal_id: str, lead_id: int, lead_phone: str = "", source: str = "auto") -> None:
-    """Persist mapping: WhatsApp internal ID → lead."""
+    """Persist mapping: WhatsApp internal ID → lead.
+    Only overwrites lead_phone if a non-empty value is provided."""
     with get_conn() as conn:
-        conn.execute(
-            """INSERT OR REPLACE INTO internal_id_map (internal_id, lead_id, lead_phone, source, last_seen)
-               VALUES (?, ?, ?, ?, datetime('now'))""",
-            (internal_id, lead_id, lead_phone, source),
-        )
+        existing = conn.execute(
+            "SELECT lead_phone FROM internal_id_map WHERE internal_id = ?", (internal_id,)
+        ).fetchone()
+        if existing and existing["lead_phone"] and not lead_phone:
+            # Existing mapping already has a phone — just update last_seen
+            conn.execute(
+                "UPDATE internal_id_map SET last_seen = datetime('now') WHERE internal_id = ?",
+                (internal_id,),
+            )
+        else:
+            conn.execute(
+                """INSERT OR REPLACE INTO internal_id_map (internal_id, lead_id, lead_phone, source, last_seen)
+                   VALUES (?, ?, ?, ?, datetime('now'))""",
+                (internal_id, lead_id, lead_phone, source),
+            )
 
 
 def get_pending_leads(phone_numbers: list[str], minutes: int = 5) -> list[dict]:

@@ -76,7 +76,7 @@ export default function App() {
           loadLeads(1, false)
           for (const msg of result.messages) {
             if (selected && msg.lead_id === selected.id) {
-              const ch = await api.listChats(selected.id)
+              const ch = await api.listChats(selected.id, selected.current_phone || undefined)
               setChats(ch)
               setTimeout(() => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }), 100)
             }
@@ -92,7 +92,7 @@ export default function App() {
   const selectLead = useCallback(async (lead: Lead) => {
     setSelected(lead)
     const [ch, cn] = await Promise.all([
-      api.listChats(lead.id),
+      api.listChats(lead.id, lead.current_phone || undefined),
       api.listContactNodes(lead.id),
     ])
     setChats(ch)
@@ -128,10 +128,12 @@ export default function App() {
       `📞 Switched to: ${newName}${node.role ? ` (${node.role})` : ''}${node.is_first_hand ? ' — 1st Hand' : ''}`,
       false, 'system')
     setSelected(prev => prev ? { ...prev, current_name: newName, current_phone: node.phone } : null)
-    const ch = await api.listChats(selected.id)
+    const ch = await api.listChats(selected.id, node.phone)
     setChats(ch)
+    // Refresh sidebar so phone + last message update
+    loadLeads(1, false)
     setTimeout(() => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }), 100)
-  }, [selected])
+  }, [selected, loadLeads])
 
   const handleSync = useCallback(async () => {
     const result = await api.syncFromScraper()

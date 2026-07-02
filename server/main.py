@@ -257,8 +257,8 @@ def update_lead_detail(lead_id: int, data: LeadUpdate):
 
 
 @app.get("/api/leads/{lead_id}/chats")
-def get_chats(lead_id: int):
-    return [dict(c) for c in list_chats(lead_id)]
+def get_chats(lead_id: int, contact_phone: str = ""):
+    return [dict(c) for c in list_chats(lead_id, contact_phone or None)]
 
 
 @app.get("/api/leads/{lead_id}/contacts")
@@ -296,6 +296,7 @@ def send_message(lead_id: int, data: SendDraftPayload):
             lead_id, data.message,
             is_outgoing=True, is_llm=data.is_llm_generated,
             sent_wa=True, template_id=data.template_id,
+            contact_phone=phone,
         )
         update_lead(lead_id, {"last_contact": datetime.now().isoformat()})
         # Register pending reply expectation (Layer 3 auto-learn)
@@ -307,10 +308,13 @@ def send_message(lead_id: int, data: SendDraftPayload):
 
 @app.post("/api/leads/{lead_id}/draft")
 def save_draft(lead_id: int, data: SendDraftPayload):
+    lead = get_lead(lead_id)
+    phone = (lead.get("current_phone") or "") if lead else ""
     chat = add_chat(
         lead_id, data.message,
         is_outgoing=True, is_llm=data.is_llm_generated,
         sent_wa=False, template_id=data.template_id,
+        contact_phone=phone,
     )
     update_lead(lead_id, {"last_contact": datetime.now().isoformat()})
     return dict(chat)
@@ -419,10 +423,25 @@ def poll_wa_incoming(since: int = 0):
                 if active:
                     active.sort(key=lambda l: l["last_contact"] or "", reverse=True)
                     matched_id = active[0]["id"]
-                    # Learn the mapping for future messages
-                    map_internal_id(phone, matched_id, "", "auto")
+                    # Learn mapping with the lead's current phone (preserves if already set)
+                    lp = active[0].get("current_phone") or ""
+                    map_internal_id(phone, matched_id, lp, "auto")
             if matched_id:
-                chat = add_chat(matched_id, msg["body"], is_outgoing=False, sent_wa=True)
+                # Use real phone from internal_id_map if this is a WA internal ID
+                contact = phone
+                import sqlite3 as _s
+                _db = _s.connect(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                                 os.getenv("CRM_DB_PATH", "crm.db")))
+                _db.row_factory = _s.Row
+                _row = _db.execute(
+                    "SELECT lead_phone FROM internal_id_map WHERE internal_id = ? AND lead_phone != ''",
+                    (phone,)
+                ).fetchone()
+                _db.close()
+                if _row and _row["lead_phone"]:
+                    contact = _row["lead_phone"]
+                chat = add_chat(matched_id, msg["body"], is_outgoing=False, sent_wa=True,
+                                contact_phone=contact)
                 update_lead(matched_id, {"last_contact": datetime.now().isoformat()})
                 saved.append({"lead_id": matched_id, "chat": dict(chat)})
 

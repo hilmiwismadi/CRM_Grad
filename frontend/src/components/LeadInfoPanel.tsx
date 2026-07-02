@@ -114,24 +114,28 @@ export default function LeadInfoPanel({ lead, contacts, onStageChange, onLeadUpd
             <div className="text-sm font-medium text-[#e9edef] mb-2">📞 Contact Chain</div>
             {contacts.length === 0 && <div className="text-xs text-[#667781]">Empty.</div>}
 
-            {contacts.map(node => (
-              <div key={node.id} className={`text-sm ${node.parent_id ? 'ml-6' : ''} group`}>
+            {contacts.map(node => {
+              const isActive = node.phone === lead.current_phone
+              return (
+              <div key={node.id} className={`text-sm ${node.parent_id ? 'ml-6' : ''} ${isActive ? 'bg-[#0a332c] -mx-2 px-2 py-1 rounded' : ''}`}>
                 <div className="text-[#e9edef] flex items-center gap-2">
-                  <span>└─ 📱 <strong>{node.name || node.phone}</strong></span>
+                  <span>{isActive ? '▶' : '└─'} 📱 <strong>{node.name || node.phone}</strong></span>
                   {node.role && <span className="text-[#8696a0]"> ({node.role})</span>}
                   {node.year && <span className="text-[#667781]"> [{node.year}]</span>}
                   {node.is_first_hand && <span className="text-green-400 font-semibold"> 1st Hand</span>}
-                  <button
-                    onClick={() => onSwitchContact?.(node)}
-                    className="ml-auto px-2 py-0.5 rounded text-[10px] bg-[#202c33] text-[#00a884] hover:bg-[#2a3942] opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
-                    title="Set as current contact"
-                  >
-                    ➔ Chat
-                  </button>
+                  {isActive && <span className="text-[10px] text-[#00a884]">[active]</span>}
+                  {!isActive && (
+                    <button
+                      onClick={() => onSwitchContact?.(node)}
+                      className="ml-auto px-2 py-0.5 rounded text-[10px] bg-[#202c33] text-[#00a884] hover:bg-[#2a3942] transition-colors shrink-0"
+                    >
+                      ➔ Chat
+                    </button>
+                  )}
                 </div>
                 <div className="text-[11px] text-[#667781] ml-6">{node.phone}</div>
               </div>
-            ))}
+            )})}
 
             {/* Add form */}
             <div className="mt-3 bg-[#0b141a] p-3 rounded-lg space-y-2">
