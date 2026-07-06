@@ -6,6 +6,7 @@ import ChatView from './components/ChatView'
 import Composer from './components/Composer'
 import LeadInfoPanel from './components/LeadInfoPanel'
 import EmptyState from './components/EmptyState'
+import LogsPage from './components/LogsPage'
 import { api } from './api'
 import type { Lead, Chat, Template, ContactNode } from './types'
 
@@ -26,6 +27,7 @@ export default function App() {
   const [totalLeads, setTotalLeads] = useState(0)
   const [loading, setLoading] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [logsOpen, setLogsOpen] = useState(false)
   const chatRef = useRef<HTMLDivElement>(null)
 
   const loadLeads = useCallback(async (pageNum: number = 1, append: boolean = false) => {
@@ -120,17 +122,19 @@ export default function App() {
   const handleSwitchContact = useCallback(async (node: ContactNode) => {
     if (!selected) return
     const newName = node.name || node.phone
-    await api.updateLead(selected.id, {
+    const leadId = selected.id
+    await api.updateLead(leadId, {
       current_name: newName,
       current_phone: node.phone,
     } as Partial<Lead>)
-    await api.saveDraft(selected.id,
+    await api.saveDraft(leadId,
       `📞 Switched to: ${newName}${node.role ? ` (${node.role})` : ''}${node.is_first_hand ? ' — 1st Hand' : ''}`,
       false, 'system')
+    // Clear + reload to ensure ChatView picks up the new contact_phone filter
+    setChats([])
+    const ch = await api.listChats(leadId, node.phone)
     setSelected(prev => prev ? { ...prev, current_name: newName, current_phone: node.phone } : null)
-    const ch = await api.listChats(selected.id, node.phone)
     setChats(ch)
-    // Refresh sidebar so phone + last message update
     loadLeads(1, false)
     setTimeout(() => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }), 100)
   }, [selected, loadLeads])
@@ -216,7 +220,10 @@ export default function App() {
         onSelectLead={selectLead}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+        onOpenLogs={() => setLogsOpen(true)}
       />
+
+      {logsOpen && <LogsPage onClose={() => setLogsOpen(false)} />}
     </div>
   )
 }

@@ -65,4 +65,10 @@ export const api = {
 
   pollIncoming: (since: number) =>
     get<{ messages: { lead_id: number; chat: Chat }[]; lastId: number }>(`/wa/poll?since=${since}`),
+
+  getLogs: () => get<{
+    services: { name: string; port: number; status: string; detail: string }[]
+    last_sync: SyncLog | null
+    events: { source: string; message: string; timestamp: string }[]
+  }>('/logs'),
 };
