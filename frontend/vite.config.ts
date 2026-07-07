@@ -18,6 +18,10 @@ export default defineConfig({
         target: 'ws://localhost:8603',
         ws: true,
       },
+      '/uploads': {
+        target: 'http://localhost:8603',
+        changeOrigin: true,
+      },
       '/qr': {
         target: 'http://localhost:3100',
         changeOrigin: true,

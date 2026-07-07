@@ -2,23 +2,26 @@
 FastAPI Backend for CRM Chat (Vite + React frontend)
 Wraps existing db.py, llm_service.py, wa_client.py, sync_service.py
 """
-import json, os, sys, sqlite3
+import json, os, sys, sqlite3, shutil
 from datetime import datetime, timedelta
 from typing import Optional
 from collections import deque
+from pathlib import Path
 
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from db import init_db, get_lead, update_lead, list_chats, add_chat, list_leads, list_templates, list_contact_nodes, add_contact_node, get_last_sync, get_lead_by_internal_id, map_internal_id, create_lead
+from db import init_db, get_lead, update_lead, list_chats, add_chat, list_leads, list_templates, update_template, create_template, list_contact_nodes, add_contact_node, get_last_sync, get_lead_by_internal_id, map_internal_id, create_lead
 from seed_templates import seed_templates
 from wa_client import get_wa_status, poll_incoming, phone_matches, send_wa_message
 from llm_service import generate_reply
 from sync_service import sync_scraper_to_crm
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from contextlib import asynccontextmanager
 from pydantic import BaseModel
 
 # ── In-memory state ────────────────────────────────────────
@@ -50,6 +53,7 @@ class LeadUpdate(BaseModel):
     current_phone: Optional[str] = None; current_name: Optional[str] = None
     pipeline_stage: Optional[str] = None; notes: Optional[str] = None
     location: Optional[str] = None; timeline_str: Optional[str] = None
+    metadata_json: Optional[str] = None
 
 class LeadCreate(BaseModel):
     event_title: str; event_organizer: Optional[str] = ""
@@ -57,7 +61,7 @@ class LeadCreate(BaseModel):
     location: Optional[str] = None; notes: Optional[str] = None
 
 class SendDraftPayload(BaseModel):
-    message: str; is_llm_generated: bool = False; template_id: Optional[str] = None
+    message: str; is_llm_generated: bool = False; template_id: Optional[str] = None; pdf_url: Optional[str] = None
 
 class ContactNodePayload(BaseModel):
     phone: str; name: Optional[str] = None; role: Optional[str] = None
@@ -67,10 +71,25 @@ class ContactNodePayload(BaseModel):
 class GeneratePayload(BaseModel):
     template_id: int; lead_id: int; chat_history: list[dict] = []
 
+class TemplateUpdate(BaseModel):
+    name: Optional[str] = None; category: Optional[str] = None
+    message: Optional[str] = None; variables: Optional[str] = None
+    llm_context: Optional[str] = None; enabled: Optional[bool] = None
+
 # ── App ─────────────────────────────────────────────────────
 
-app = FastAPI(title="CRM Chat API")
+UPLOAD_DIR = Path(os.path.dirname(os.path.dirname(__file__))) / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db(); seed_templates()
+    _log_event("[API]", "Server started on :8603")
+    yield
+
+app = FastAPI(title="CRM Chat API", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://localhost:8601"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 @app.middleware("http")
 async def log_requests(request, call_next):
@@ -79,11 +98,6 @@ async def log_requests(request, call_next):
     if "/api" in path and "/poll" not in path and "/logs" not in path:
         _log_event("[API]", f"{request.method} {path} -> {response.status_code}")
     return response
-
-@app.on_event("startup")
-def startup():
-    init_db(); seed_templates()
-    _log_event("[API]", "Server started on :8603")
 
 # ═══════════════════════════════════════════════════════════
 # REST Endpoints
@@ -164,9 +178,16 @@ def send_message(lead_id: int, data: SendDraftPayload):
     lead = get_lead(lead_id)
     if not lead: raise HTTPException(404, "Lead not found")
     phone = lead.get("current_phone") or ""
-    result = send_wa_message(phone, data.message)
+    wa_msg = data.message
+    msg_text = data.message
+    if data.pdf_url:
+        fname = data.pdf_url.split("/")[-1]
+        pdf_link = f"http://localhost:5173{data.pdf_url}"
+        wa_msg += f"\n\n📎 {fname}\n{pdf_link}"
+        msg_text += f"\n\n📎 {fname}"
+    result = send_wa_message(phone, wa_msg, file_url=data.pdf_url or "")
     if result.get("success"):
-        chat = add_chat(lead_id, data.message, is_outgoing=True, is_llm=data.is_llm_generated, sent_wa=True, template_id=data.template_id, contact_phone=phone)
+        chat = add_chat(lead_id, msg_text, is_outgoing=True, is_llm=data.is_llm_generated, sent_wa=True, template_id=data.template_id, contact_phone=phone)
         update_lead(lead_id, {"last_contact": datetime.now().isoformat()})
         register_pending(phone, lead_id)
         return dict(chat)
@@ -180,9 +201,69 @@ def save_draft(lead_id: int, data: SendDraftPayload):
     update_lead(lead_id, {"last_contact": datetime.now().isoformat()})
     return dict(chat)
 
+class TemplateCreate(BaseModel):
+    name: str; category: str
+    message: str = ""; llm_context: Optional[str] = None
+
+@app.post("/api/templates")
+def create_template_endpoint(data: TemplateCreate):
+    if not data.name.strip():
+        raise HTTPException(400, "Template name is required")
+    try:
+        tpl = create_template({
+            "name": data.name.strip(),
+            "category": data.category,
+            "message": data.message or "",
+            "llm_context": data.llm_context or "",
+            "variables": "[]",
+        })
+        return tpl
+    except Exception as e:
+        raise HTTPException(400, f"Failed to create template: {str(e)}")
+
 @app.get("/api/templates")
 def get_templates():
     return [dict(t) for t in list_templates()]
+
+@app.post("/api/templates/{template_id}")
+def update_template_endpoint(template_id: int, data: TemplateUpdate):
+    updates = {k: v for k, v in data.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(400, "No fields to update")
+    result = update_template(template_id, updates)
+    if not result:
+        raise HTTPException(404, "Template not found")
+    return result
+
+@app.post("/api/templates/{template_id}/upload-pdf")
+async def upload_template_pdf(template_id: int, file: UploadFile = File(...)):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(400, "Only PDF files are accepted")
+    stem = Path(file.filename).stem
+    safe = "".join(c for c in stem if c.isalnum() or c in " _-").strip() or "file"
+    fname = f"tpl_{template_id}_{safe}.pdf"
+    dest = UPLOAD_DIR / fname
+    with dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+    pdf_path = f"/uploads/{fname}"
+    result = update_template(template_id, {"pdf_path": pdf_path})
+    if not result:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(404, "Template not found")
+    return result
+
+@app.post("/api/templates/{template_id}/remove-pdf")
+def remove_template_pdf(template_id: int):
+    tpl = list_templates()
+    tpl = next((t for t in tpl if t["id"] == template_id), None)
+    if not tpl:
+        raise HTTPException(404, "Template not found")
+    old = tpl.get("pdf_path", "")
+    if old:
+        old_path = Path(os.path.dirname(os.path.dirname(__file__))) / old.lstrip("/")
+        old_path.unlink(missing_ok=True)
+    result = update_template(template_id, {"pdf_path": ""})
+    return result
 
 @app.post("/api/llm/generate")
 def llm_generate(data: GeneratePayload):
@@ -312,6 +393,5 @@ async def ws_incoming(ws: WebSocket):
 # ── Run ─────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    import uvicorn, socket; sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); sock.bind(("0.0.0.0", 8603)); sock.close()
+    import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8603)

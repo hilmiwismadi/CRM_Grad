@@ -19,11 +19,14 @@ def get_wa_status() -> dict:
         return {"state": "error", "message": str(e)}
 
 
-def send_wa_message(phone_number: str, message: str) -> dict:
+def send_wa_message(phone_number: str, message: str, file_url: str = "") -> dict:
     try:
+        payload = {"phoneNumber": phone_number, "message": message}
+        if file_url:
+            payload["file"] = file_url if file_url.startswith("http") else f"http://localhost:5173{file_url}"
         resp = requests.post(
             urljoin(WA_SERVER_URL, "/send"),
-            json={"phoneNumber": phone_number, "message": message},
+            json=payload,
             timeout=15,
         )
         return resp.json() if resp.ok else {"success": False, "error": f"HTTP {resp.status_code}: {resp.text}"}

@@ -39,6 +39,10 @@ def init_db():
             conn.execute("ALTER TABLE lead_chats ADD COLUMN contact_phone TEXT")
         except sqlite3.OperationalError:
             pass
+        try:
+            conn.execute("ALTER TABLE message_templates ADD COLUMN pdf_path TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS leads (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -337,6 +341,18 @@ def create_template(data: dict) -> dict:
         cur = conn.execute(f"INSERT INTO message_templates ({cols}) VALUES ({placeholders})", list(data.values()))
         row = conn.execute("SELECT * FROM message_templates WHERE id = ?", (cur.lastrowid,)).fetchone()
     return dict(row)
+
+
+def update_template(template_id: int, data: dict) -> Optional[dict]:
+    allowed = {"name", "category", "message", "variables", "llm_context", "enabled", "pdf_path"}
+    updates = {k: v for k, v in data.items() if k in allowed and v is not None}
+    if not updates:
+        return None
+    with get_conn() as conn:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        conn.execute(f"UPDATE message_templates SET {set_clause} WHERE id = ?", [*updates.values(), template_id])
+        row = conn.execute("SELECT * FROM message_templates WHERE id = ?", (template_id,)).fetchone()
+    return dict(row) if row else None
 
 
 # ─── INTERNAL ID MAPPING ─────────────────────────────────────

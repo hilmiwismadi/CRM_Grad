@@ -10,6 +10,9 @@ export interface Lead {
   notes: string | null;
   location: string | null;
   timeline_str: string | null;
+  contact_persons: string | null;
+  source_filename: string | null;
+  metadata_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -66,6 +69,7 @@ export interface Template {
   message: string;
   variables: string;
   llm_context: string | null;
+  pdf_path: string | null;
   enabled: boolean;
 }
 
