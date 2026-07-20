@@ -12,11 +12,12 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from db import init_db, get_lead, update_lead, list_chats, add_chat, list_leads, list_templates, update_template, create_template, list_contact_nodes, add_contact_node, get_last_sync, get_lead_by_internal_id, map_internal_id, create_lead
+from db import init_db, get_lead, get_leads_by_ids, get_leads_tooltip_data, search_lead_by_name, update_lead, list_chats, add_chat, list_leads, list_templates, update_template, create_template, list_contact_nodes, add_contact_node, get_last_sync, get_lead_by_internal_id, map_internal_id, create_lead
 from seed_templates import seed_templates
 from wa_client import get_wa_status, poll_incoming, phone_matches, send_wa_message
 from llm_service import generate_reply
 from sync_service import sync_scraper_to_crm
+from db import DB_PATH, report_category_stats, count_total_leads, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,7 +54,7 @@ class LeadUpdate(BaseModel):
     current_phone: Optional[str] = None; current_name: Optional[str] = None
     pipeline_stage: Optional[str] = None; notes: Optional[str] = None
     location: Optional[str] = None; timeline_str: Optional[str] = None
-    metadata_json: Optional[str] = None
+    metadata_json: Optional[str] = None; deal_info: Optional[str] = None
 
 class LeadCreate(BaseModel):
     event_title: str; event_organizer: Optional[str] = ""
@@ -351,6 +352,64 @@ def poll_wa_incoming(since: int = 0):
                 saved.append({"lead_id": matched_id, "chat": dict(chat)})
         return {"messages": saved, "lastId": result.get("lastId", since)}
     except Exception: return {"messages": [], "lastId": since}
+
+# ═══════════════════════════════════════════════════════════
+# Sales Report Endpoints
+# ═══════════════════════════════════════════════════════════
+
+class ReportCreate(BaseModel):
+    period_start: str; period_end: str; report_data: str = "{}"; notes: str = ""
+
+class ReportUpdate(BaseModel):
+    period_start: Optional[str] = None; period_end: Optional[str] = None
+    report_data: Optional[str] = None; notes: Optional[str] = None
+
+@app.get("/api/sales-reports/summary")
+def get_sales_summary():
+    by_stage = {}
+    for r in report_category_stats():
+        by_stage[r["pipeline_stage"]] = r["cnt"]
+    total = count_total_leads()
+    return {"total_leads": total, "by_stage": by_stage}
+
+@app.get("/api/sales-reports")
+def get_sales_reports():
+    return list_sales_reports()
+
+@app.post("/api/sales-reports")
+def create_sales_report_endpoint(data: ReportCreate):
+    return create_sales_report(data.period_start, data.period_end, data.report_data, data.notes)
+
+@app.post("/api/sales-reports/{report_id}")
+def update_sales_report_endpoint(report_id: int, data: ReportUpdate):
+    updates = {k: v for k, v in data.model_dump().items() if v is not None}
+    result = update_sales_report(report_id, updates)
+    if not result:
+        raise HTTPException(404, "Report not found")
+    return result
+
+@app.post("/api/sales-reports/{report_id}/delete")
+def delete_sales_report_endpoint(report_id: int):
+    ok = delete_sales_report(report_id)
+    return {"ok": ok}
+
+@app.post("/api/leads/by-ids")
+def get_leads_by_ids_endpoint(lead_ids: list[int]):
+    """Fetch leads by a list of IDs."""
+    return get_leads_by_ids(lead_ids)
+
+@app.post("/api/leads/tooltip-data")
+def get_leads_tooltip_data_endpoint(lead_ids: list[int]):
+    """Fetch lightweight tooltip data for leads (only essential fields for better performance)."""
+    return get_leads_tooltip_data(lead_ids)
+
+@app.get("/api/leads/search-by-name/{name}")
+def search_lead_by_name_endpoint(name: str):
+    """Search for a lead by event title or organizer name."""
+    result = search_lead_by_name(name)
+    if not result:
+        raise HTTPException(404, "Lead not found")
+    return result
 
 # ── WebSocket ───────────────────────────────────────────────
 

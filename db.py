@@ -43,6 +43,10 @@ def init_db():
             conn.execute("ALTER TABLE message_templates ADD COLUMN pdf_path TEXT DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        try:
+            conn.execute("ALTER TABLE leads ADD COLUMN deal_info TEXT DEFAULT '{}'")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS leads (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,6 +70,7 @@ def init_db():
                 follow_up_due   TEXT,
                 notes           TEXT,
                 metadata_json   TEXT DEFAULT '{}',
+                deal_info       TEXT DEFAULT '{}',
 
                 created_at      TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
@@ -74,6 +79,7 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads(pipeline_stage);
             CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(current_phone);
             CREATE INDEX IF NOT EXISTS idx_leads_title ON leads(event_title);
+            CREATE INDEX IF NOT EXISTS idx_leads_organizer ON leads(event_organizer);
             CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_scraper_post ON leads(scraper_post_id) WHERE scraper_post_id IS NOT NULL;
 
             CREATE TABLE IF NOT EXISTS lead_chats (
@@ -146,6 +152,16 @@ def init_db():
             );
 
             CREATE INDEX IF NOT EXISTS idx_iim_lead ON internal_id_map(lead_id);
+
+            CREATE TABLE IF NOT EXISTS sales_reports (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                period_start TEXT NOT NULL,
+                period_end   TEXT NOT NULL,
+                report_data  TEXT NOT NULL DEFAULT '{}',
+                notes        TEXT,
+                created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+            );
         """)
 
 # ─── LEAD CRUD ───────────────────────────────────────────────
@@ -180,6 +196,66 @@ def list_leads(
 def get_lead(lead_id: int) -> Optional[dict]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_leads_by_ids(lead_ids: list[int]) -> list[dict]:
+    """Fetch multiple leads by their IDs."""
+    if not lead_ids:
+        return []
+    with get_conn() as conn:
+        placeholders = ",".join("?" for _ in lead_ids)
+        rows = conn.execute(
+            f"SELECT * FROM leads WHERE id IN ({placeholders})", lead_ids
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_leads_tooltip_data(lead_ids: list[int]) -> list[dict]:
+    """Fetch lightweight tooltip data for multiple leads (only essential fields)."""
+    if not lead_ids:
+        return []
+    with get_conn() as conn:
+        placeholders = ",".join("?" for _ in lead_ids)
+        rows = conn.execute(
+            f"""SELECT
+                id, event_title, event_organizer, current_phone, current_name,
+                location, timeline_str, notes, pipeline_stage, ig_link
+            FROM leads WHERE id IN ({placeholders})""",
+            lead_ids
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def search_lead_by_name(name: str) -> Optional[dict]:
+    """Search for a lead by event title or organizer name (for tooltip lookups)."""
+    if not name:
+        return None
+    with get_conn() as conn:
+        # Try exact match first
+        row = conn.execute(
+            """SELECT
+                id, event_title, event_organizer, current_phone, current_name,
+                location, timeline_str, notes, pipeline_stage, ig_link
+            FROM leads
+            WHERE event_title = ? OR event_organizer = ?
+            LIMIT 1""",
+            (name, name)
+        ).fetchone()
+
+        # If no exact match, try partial match
+        if not row:
+            like_pattern = f"%{name}%"
+            row = conn.execute(
+                """SELECT
+                    id, event_title, event_organizer, current_phone, current_name,
+                    location, timeline_str, notes, pipeline_stage
+                FROM leads
+                WHERE event_title LIKE ? OR event_organizer LIKE ?
+                LIMIT 1""",
+                (like_pattern, like_pattern)
+            ).fetchone()
+
     return dict(row) if row else None
 
 
@@ -415,6 +491,80 @@ def get_all_mappings() -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM internal_id_map ORDER BY last_seen DESC").fetchall()
     return [dict(r) for r in rows]
+
+
+# ─── SALES REPORTS ────────────────────────────────────────────
+
+def report_category_stats() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT pipeline_stage, COUNT(*) as cnt FROM leads
+               WHERE pipeline_stage IN ('FOLLOW_UP','MEETING_SETUP','NEXT_YEAR','GHOSTED','DEAL')
+               GROUP BY pipeline_stage ORDER BY cnt DESC"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_total_leads() -> int:
+    """Count total number of leads in the database."""
+    with get_conn() as conn:
+        result = conn.execute("SELECT COUNT(*) FROM leads").fetchone()
+    return result[0] if result else 0
+
+
+def list_sales_reports() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM sales_reports ORDER BY period_start DESC, id DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_sales_report(report_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM sales_reports WHERE id = ?", (report_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_sales_report(period_start: str, period_end: str, report_data: str = "{}", notes: str = "") -> dict:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO sales_reports (period_start, period_end, report_data, notes)
+               VALUES (?, ?, ?, ?)""",
+            (period_start, period_end, report_data, notes or ""),
+        )
+        row = conn.execute(
+            "SELECT * FROM sales_reports WHERE id = ?", (cur.lastrowid,)
+        ).fetchone()
+    return dict(row)
+
+
+def update_sales_report(report_id: int, data: dict) -> Optional[dict]:
+    allowed = {"period_start", "period_end", "report_data", "notes"}
+    updates = {k: v for k, v in data.items() if k in allowed and v is not None}
+    if not updates:
+        return None
+    updates["updated_at"] = datetime.now().isoformat()
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    with get_conn() as conn:
+        conn.execute(
+            f"UPDATE sales_reports SET {set_clause} WHERE id = ?",
+            [*updates.values(), report_id],
+        )
+        row = conn.execute(
+            "SELECT * FROM sales_reports WHERE id = ?", (report_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_sales_report(report_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM sales_reports WHERE id = ?", (report_id,)
+        )
+    return cur.rowcount > 0
 
 
 # ─── SYNC LOG ─────────────────────────────────────────────────

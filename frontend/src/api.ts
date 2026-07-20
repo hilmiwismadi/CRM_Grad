@@ -1,4 +1,4 @@
-import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog } from './types';
+import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary } from './types';
 
 const BASE = '/api';
 
@@ -38,6 +38,12 @@ export const api = {
     get<LeadsResponse>(`/leads?tab=${tab || 'all'}&search=${encodeURIComponent(search || '')}&page=${page || 1}&per_page=${perPage || 25}`),
 
   getLead: (id: number) => get<Lead>(`/leads/${id}`),
+
+  getLeadsByIds: (ids: number[]) => post<Lead[]>('/leads/by-ids', ids),
+
+  getLeadsTooltipData: (ids: number[]) => post<Partial<Lead>[]>('/leads/tooltip-data', ids),
+
+  searchLeadByName: (name: string) => get<Partial<Lead>>(`/leads/search-by-name/${encodeURIComponent(name)}`),
 
   updateLead: (id: number, data: Partial<Lead>) =>
     post<Lead>(`/leads/${id}`, data),
@@ -91,4 +97,17 @@ export const api = {
     last_sync: SyncLog | null
     events: { source: string; message: string; timestamp: string }[]
   }>('/logs'),
+
+  getSalesSummary: () => get<SalesSummary>('/sales-reports/summary'),
+
+  listSalesReports: () => get<SalesReport[]>('/sales-reports'),
+
+  createSalesReport: (data: { period_start: string; period_end: string; report_data: string; notes?: string }) =>
+    post<SalesReport>('/sales-reports', data),
+
+  updateSalesReport: (id: number, data: { period_start?: string; period_end?: string; report_data?: string; notes?: string }) =>
+    post<SalesReport>(`/sales-reports/${id}`, data),
+
+  deleteSalesReport: (id: number) =>
+    post<{ ok: boolean }>(`/sales-reports/${id}/delete`),
 };

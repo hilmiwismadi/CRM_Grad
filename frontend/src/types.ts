@@ -10,9 +10,11 @@ export interface Lead {
   notes: string | null;
   location: string | null;
   timeline_str: string | null;
+  ig_link: string | null;
   contact_persons: string | null;
   source_filename: string | null;
   metadata_json: string | null;
+  deal_info: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -103,4 +105,19 @@ export interface Conversation {
   lead: Lead;
   lastChat: Chat | null;
   unread: number;
+}
+
+export interface SalesReport {
+  id: number;
+  period_start: string;
+  period_end: string;
+  report_data: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SalesSummary {
+  total_leads: number;
+  by_stage: Record<string, number>;
 }

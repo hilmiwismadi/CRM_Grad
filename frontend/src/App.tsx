@@ -9,8 +9,34 @@ import EmptyState from './components/EmptyState'
 import LogsPage from './components/LogsPage'
 import LeadsTable from './components/LeadsTable'
 import TemplateManager from './components/TemplateManager'
+import SalesReportPage from './components/SalesReport'
 import { api } from './api'
 import type { Lead, Chat, Template, ContactNode } from './types'
+
+const PAGE_ROUTES: Record<string, string> = {
+  '/': 'chat',
+  '/chat': 'chat',
+  '/table': 'table',
+  '/templates': 'templates',
+  '/salesreport': 'sales',
+}
+
+function getPageFromPath(): string {
+  const path = window.location.pathname
+  return PAGE_ROUTES[path] || 'chat'
+}
+
+function navigateTo(page: string) {
+  const routeMap: Record<string, string> = {
+    chat: '/',
+    table: '/table',
+    templates: '/templates',
+    sales: '/salesreport',
+  }
+  const url = routeMap[page] || '/'
+  window.history.pushState({ page }, '', url)
+  window.dispatchEvent(new Event('popstate'))
+}
 
 export default function App() {
   const [leads, setLeads] = useState<Lead[]>([])
@@ -30,7 +56,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [logsOpen, setLogsOpen] = useState(false)
-  const [currentPage, setCurrentPage] = useState<string>('chat')
+  const [currentPage, setCurrentPage] = useState<string>(getPageFromPath)
   const [tableLeads, setTableLeads] = useState<Lead[]>([])
   const [tableLoading, setTableLoading] = useState(false)
   const [tableSearch, setTableSearch] = useState('')
@@ -58,6 +84,12 @@ export default function App() {
       setLoading(false)
     }
   }, [tab, search])
+
+  useEffect(() => {
+    const onPop = () => setCurrentPage(getPageFromPath())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   useEffect(() => { loadLeads(1, false) }, [loadLeads])
 
@@ -194,7 +226,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-[#0b141a]">
-      <Topbar waReady={waReady} waCount={waCount} totalLeads={totalLeads} page={currentPage} onPageChange={setCurrentPage} />
+      <Topbar waReady={waReady} waCount={waCount} totalLeads={totalLeads} page={currentPage} onPageChange={(p) => { setCurrentPage(p); navigateTo(p) }} />
 
       <div className="flex flex-1 overflow-hidden">
         {currentPage === 'chat' && (
@@ -268,6 +300,12 @@ export default function App() {
         {currentPage === 'templates' && (
           <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
             <TemplateManager />
+          </div>
+        )}
+
+        {currentPage === 'sales' && (
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
+            <SalesReportPage />
           </div>
         )}
       </div>

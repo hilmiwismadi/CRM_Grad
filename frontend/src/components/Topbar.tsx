@@ -26,6 +26,10 @@ export default function Topbar({ waReady, waCount, totalLeads, page, onPageChang
           className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${page === 'templates' ? 'bg-[#00a884] text-white' : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942]'}`}>
           📝 Templates
         </button>
+        <button onClick={() => onPageChange('sales')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${page === 'sales' ? 'bg-[#00a884] text-white' : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942]'}`}>
+          📊 Sales Report
+        </button>
       </div>
 
       <div className="ml-auto flex items-center gap-3 text-xs">
