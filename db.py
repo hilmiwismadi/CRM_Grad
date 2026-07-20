@@ -39,6 +39,10 @@ def init_db():
             conn.execute("ALTER TABLE lead_chats ADD COLUMN contact_phone TEXT")
         except sqlite3.OperationalError:
             pass
+        try:
+            conn.execute("ALTER TABLE message_templates ADD COLUMN pdf_path TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS leads (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -339,6 +343,18 @@ def create_template(data: dict) -> dict:
     return dict(row)
 
 
+def update_template(template_id: int, data: dict) -> Optional[dict]:
+    allowed = {"name", "category", "message", "variables", "llm_context", "enabled", "pdf_path"}
+    updates = {k: v for k, v in data.items() if k in allowed and v is not None}
+    if not updates:
+        return None
+    with get_conn() as conn:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        conn.execute(f"UPDATE message_templates SET {set_clause} WHERE id = ?", [*updates.values(), template_id])
+        row = conn.execute("SELECT * FROM message_templates WHERE id = ?", (template_id,)).fetchone()
+    return dict(row) if row else None
+
+
 # ─── INTERNAL ID MAPPING ─────────────────────────────────────
 
 def get_lead_by_internal_id(internal_id: str) -> Optional[dict]:
@@ -359,25 +375,48 @@ def get_lead_by_internal_id(internal_id: str) -> Optional[dict]:
         return dict(row) if row else None
 
 
-def map_internal_id(internal_id: str, lead_id: int, lead_phone: str = "", source: str = "auto") -> None:
+def map_internal_id(internal_id: str, lead_id: int, lead_phone: str = "", source: str = "auto") -> bool:
     """Persist mapping: WhatsApp internal ID → lead.
-    Only overwrites lead_phone if a non-empty value is provided."""
+
+    Returns True if the mapping was written/updated, False if it was skipped.
+
+    Guard against overwriting an EXISTING mapping to a DIFFERENT lead when
+    source='auto'. This prevents Layer 3/4 fallbacks from re-assigning an LID
+    that's already correctly mapped elsewhere. Only source='manual' (user-driven
+    via UI) can override an existing mapping.
+
+    Cases:
+      - No existing row            → INSERT (any source)
+      - Existing row, same lead_id → UPDATE last_seen (and lead_phone if given)
+      - Existing row, diff lead_id, source='auto'  → SKIP (return False, log warning)
+      - Existing row, diff lead_id, source='manual' → OVERWRITE
+    """
     with get_conn() as conn:
         existing = conn.execute(
-            "SELECT lead_phone FROM internal_id_map WHERE internal_id = ?", (internal_id,)
+            "SELECT lead_id, lead_phone FROM internal_id_map WHERE internal_id = ?", (internal_id,)
         ).fetchone()
-        if existing and existing["lead_phone"] and not lead_phone:
-            # Existing mapping already has a phone — just update last_seen
+        if existing:
+            existing_lead_id = existing["lead_id"]
+            existing_phone = existing["lead_phone"]
+            if existing_lead_id != lead_id and source != "manual":
+                # Refuse to overwrite — keep existing mapping intact.
+                # Layer fallbacks should never re-assign an LID that's already known.
+                return False
+            # Same lead, or manual override — update phone + last_seen
+            new_phone = lead_phone if lead_phone else existing_phone
             conn.execute(
-                "UPDATE internal_id_map SET last_seen = datetime('now') WHERE internal_id = ?",
-                (internal_id,),
+                """UPDATE internal_id_map
+                   SET lead_id = ?, lead_phone = ?, source = ?, last_seen = datetime('now')
+                   WHERE internal_id = ?""",
+                (lead_id, new_phone, source, internal_id),
             )
         else:
             conn.execute(
-                """INSERT OR REPLACE INTO internal_id_map (internal_id, lead_id, lead_phone, source, last_seen)
-                   VALUES (?, ?, ?, ?, datetime('now'))""",
+                """INSERT OR REPLACE INTO internal_id_map (internal_id, lead_id, lead_phone, source, first_seen, last_seen)
+                   VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))""",
                 (internal_id, lead_id, lead_phone, source),
             )
+        return True
 
 
 def get_pending_leads(phone_numbers: list[str], minutes: int = 5) -> list[dict]:

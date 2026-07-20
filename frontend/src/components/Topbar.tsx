@@ -2,14 +2,32 @@ interface Props {
   waReady: boolean
   waCount: number
   totalLeads: number
+  page: string
+  onPageChange: (page: string) => void
 }
 
-export default function Topbar({ waReady, waCount, totalLeads }: Props) {
+export default function Topbar({ waReady, waCount, totalLeads, page, onPageChange }: Props) {
   return (
     <div className="h-14 flex items-center px-4 bg-[#111b21] border-b border-[#222d34] shrink-0">
       <div className="text-lg font-bold text-[#e9edef] flex items-center gap-2">
-        📊 Roetix CRM — Chat
+        📊 Roetix CRM
       </div>
+
+      <div className="ml-8 flex items-center gap-1">
+        <button onClick={() => onPageChange('chat')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${page === 'chat' ? 'bg-[#00a884] text-white' : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942]'}`}>
+          💬 Chat
+        </button>
+        <button onClick={() => onPageChange('table')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${page === 'table' ? 'bg-[#00a884] text-white' : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942]'}`}>
+          📋 Leads Table
+        </button>
+        <button onClick={() => onPageChange('templates')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${page === 'templates' ? 'bg-[#00a884] text-white' : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942]'}`}>
+          📝 Templates
+        </button>
+      </div>
+
       <div className="ml-auto flex items-center gap-3 text-xs">
         <span className="text-[#8696a0]">WA</span>
         <span className={`w-2 h-2 rounded-full ${waReady ? 'bg-[#00a884]' : 'bg-[#f15c6d]'}`} />

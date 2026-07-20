@@ -76,23 +76,42 @@ export default function ChatView({ lead, chats, chatRef }: Props) {
 
               <div className={`flex ${chat.is_outgoing ? 'justify-end' : 'justify-start'} mb-1`}>
                 <div className={`max-w-[70%]`}>
-                  <div className={`px-3 py-2 rounded-lg text-[14.5px] leading-relaxed whitespace-pre-wrap break-words ${
-                    chat.is_outgoing
-                      ? 'bg-[#005c4b] text-[#e9edef] rounded-tr-sm'
-                      : 'bg-[#202c33] text-[#e9edef] rounded-tl-sm'
-                  }`}>
-                    {chat.message}
-                  </div>
-                  <div className={`flex items-center gap-1 mt-0.5 ${chat.is_outgoing ? 'justify-end' : 'justify-start'} px-0.5`}>
-                    {tags.length > 0 && (
-                      <span className="flex gap-0.5 mr-1">
-                        {tags.map(t => (
-                          <span key={t} className="text-[8.5px] bg-white/10 px-1 rounded text-[#8696a0]">{t}</span>
-                        ))}
-                      </span>
-                    )}
-                    <span className="text-[9.5px] text-[#667781]">{fmtTime(chat.timestamp)}</span>
-                  </div>
+                  {(() => {
+                    const pdfIdx = chat.message.indexOf('\n\n📎 ')
+                    const textPart = pdfIdx >= 0 ? chat.message.slice(0, pdfIdx) : chat.message
+                    const pdfPart = pdfIdx >= 0 ? chat.message.slice(pdfIdx + 3) : ''
+                    return (
+                      <>
+                        <div className={`px-3 py-2 rounded-lg text-[14.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                          chat.is_outgoing
+                            ? 'bg-[#005c4b] text-[#e9edef] rounded-tr-sm'
+                            : 'bg-[#202c33] text-[#e9edef] rounded-tl-sm'
+                        }`}>
+                          {textPart}
+                          {pdfPart && (
+                            <div className={`mt-2 flex items-center gap-2 p-2 rounded-lg border ${chat.is_outgoing ? 'bg-[#004d3f] border-[#007a63]' : 'bg-[#2a3942] border-[#374248]'}`}>
+                              <span className="text-base">📄</span>
+                              <span className="text-[12px] font-medium truncate flex-1">{pdfPart.replace('📎 ', '')}</span>
+                              <a href={`/uploads/${pdfPart.replace('📎 ', '')}`} target="_blank" rel="noopener noreferrer"
+                                className="text-[10px] text-[#00a884] hover:underline shrink-0 font-semibold">
+                                OPEN
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                        <div className={`flex items-center gap-1 mt-0.5 ${chat.is_outgoing ? 'justify-end' : 'justify-start'} px-0.5`}>
+                          {tags.length > 0 && (
+                            <span className="flex gap-0.5 mr-1">
+                              {tags.map(t => (
+                                <span key={t} className="text-[8.5px] bg-white/10 px-1 rounded text-[#8696a0]">{t}</span>
+                              ))}
+                            </span>
+                          )}
+                          <span className="text-[9.5px] text-[#667781]">{fmtTime(chat.timestamp)}</span>
+                        </div>
+                      </>
+                    )
+                  })()}
                 </div>
               </div>
             </div>

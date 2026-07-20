@@ -1,7 +1,51 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, memo } from 'react'
 import type { Lead } from '../types'
 import { PIPELINE_STAGES, STAGE_EMOJI, ACTIVE_STAGES } from '../types'
 import { api } from '../api'
+
+const AddLeadForm = memo(function AddLeadForm({ onSync, onSelectLead }: { onSync: () => Promise<unknown>; onSelectLead?: (lead: Lead) => void }) {
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const [phone, setPhone] = useState('')
+  const [organizer, setOrganizer] = useState('')
+  const [location, setLocation] = useState('')
+  const [adding, setAdding] = useState(false)
+
+  return (
+    <div className="mb-4">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 text-sm font-semibold text-[#e9edef] mb-2 hover:text-[#00a884] transition-colors">
+        <span className="text-[8px]">{open ? '▼' : '▶'}</span>
+        ➕ Add Lead
+      </button>
+      {open && (
+        <div className="pl-4 space-y-2">
+          <input type="text" placeholder="Event title *" value={title} onChange={e => setTitle(e.target.value)}
+            className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
+          <input type="text" placeholder="Phone" value={phone} onChange={e => setPhone(e.target.value)}
+            className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
+          <input type="text" placeholder="Organizer" value={organizer} onChange={e => setOrganizer(e.target.value)}
+            className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
+          <input type="text" placeholder="Location" value={location} onChange={e => setLocation(e.target.value)}
+            className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
+          <button onClick={async () => {
+            if (!title.trim()) return
+            setAdding(true)
+            try {
+              const created = await api.createLead({ event_title: title.trim(), current_phone: phone.trim() || undefined, event_organizer: organizer.trim() || undefined, location: location.trim() || undefined })
+              setTitle(''); setPhone(''); setOrganizer(''); setLocation('')
+              onSync()
+              if (created && onSelectLead) onSelectLead(created)
+            } catch { /* ignore */ }
+            setAdding(false)
+          }} disabled={!title.trim() || adding}
+            className="w-full px-3 py-1.5 rounded bg-[#00a884] text-white text-xs font-semibold hover:bg-[#06cf9c] disabled:opacity-50">
+            {adding ? 'Adding...' : '➕ Create Lead'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+})
 
 interface Props {
   leads: Lead[]
@@ -15,23 +59,20 @@ interface Props {
   allLeads?: Lead[]
   sidebarOpen: boolean
   onToggleSidebar: () => void
+  onOpenLogs?: () => void
 }
 
-export default function Sidebar({ leads, waReady, waCount, waState, onSync, total, onWaConnected, onSelectLead, allLeads, sidebarOpen, onToggleSidebar }: Props) {
+export default function Sidebar({ leads, waReady, waCount, waState, onSync, total, onWaConnected, onSelectLead, allLeads, sidebarOpen, onToggleSidebar, onOpenLogs }: Props) {
   const [syncing, setSyncing] = useState(false)
   const [syncOpen, setSyncOpen] = useState(true)
   const [waOpen, setWaOpen] = useState(true)
   const [pipelineOpen, setPipelineOpen] = useState(true)
   const [findOpen, setFindOpen] = useState(true)
-  const [addOpen, setAddOpen] = useState(false)
+  const [logsOpen, setLogsOpen] = useState(false)
+  const [logs, setLogs] = useState<{ services: { name: string; port: number; status: string; detail: string }[]; events: { source: string; message: string; timestamp: string }[] } | null>(null)
   const [syncResult, setSyncResult] = useState('')
   const [qrOpen, setQrOpen] = useState(false)
   const [qrState, setQrState] = useState('idle')
-  const [newTitle, setNewTitle] = useState('')
-  const [newPhone, setNewPhone] = useState('')
-  const [newOrganizer, setNewOrganizer] = useState('')
-  const [newLocation, setNewLocation] = useState('')
-  const [adding, setAdding] = useState(false)
   const [findSearch, setFindSearch] = useState('')
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const qrWindow = useRef<Window | null>(null)
@@ -55,6 +96,13 @@ export default function Sidebar({ leads, waReady, waCount, waState, onSync, tota
     stageCounts[l.pipeline_stage] = (stageCounts[l.pipeline_stage] || 0) + 1
     if (ACTIVE_STAGES.has(l.pipeline_stage)) activeCount++
   }
+
+  // Fetch logs periodically
+  useEffect(() => {
+    api.getLogs().then(setLogs).catch(() => {})
+    const interval = setInterval(() => api.getLogs().then(setLogs).catch(() => {}), 5000)
+    return () => clearInterval(interval)
+  }, [])
 
   const handleSync = async () => {
     setSyncing(true)
@@ -200,40 +248,32 @@ export default function Sidebar({ leads, waReady, waCount, waState, onSync, tota
         </div>
 
         {/* Add New Lead */}
-        <Section title="Add Lead" icon="➕" open={addOpen} onToggle={() => setAddOpen(!addOpen)}>
+        <AddLeadForm onSync={onSync} onSelectLead={onSelectLead} />
+
+        {/* Logs */}
+        <Section title="Logs" icon="📋" open={logsOpen} onToggle={() => setLogsOpen(!logsOpen)}>
           <div className="space-y-2">
-            <input type="text" placeholder="Event title *" value={newTitle}
-              onChange={e => setNewTitle(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
-            <input type="text" placeholder="Phone" value={newPhone}
-              onChange={e => setNewPhone(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
-            <input type="text" placeholder="Organizer" value={newOrganizer}
-              onChange={e => setNewOrganizer(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
-            <input type="text" placeholder="Location" value={newLocation}
-              onChange={e => setNewLocation(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded bg-[#202c33] text-[#e9edef] text-xs outline-none placeholder:text-[#667781]" />
-            <button
-              onClick={async () => {
-                if (!newTitle.trim()) return
-                setAdding(true)
-                try {
-                  const created = await api.createLead({
-                    event_title: newTitle.trim(),
-                    current_phone: newPhone.trim() || undefined,
-                    event_organizer: newOrganizer.trim() || undefined,
-                    location: newLocation.trim() || undefined,
-                  })
-                  setNewTitle(''); setNewPhone(''); setNewOrganizer(''); setNewLocation('')
-                  onSync()
-                  if (created && onSelectLead) onSelectLead(created)
-                } catch { /* ignore */ }
-                setAdding(false)
-              }}
-              disabled={!newTitle.trim() || adding}
-              className="w-full px-3 py-1.5 rounded bg-[#00a884] text-white text-xs font-semibold hover:bg-[#06cf9c] disabled:opacity-50">
-              {adding ? 'Adding...' : '➕ Create Lead'}
+            {(logs?.services || []).map(svc => (
+              <div key={svc.name} className="flex items-center gap-2 text-xs">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${
+                  svc.status === 'ready' || svc.status === 'running' ? 'bg-[#00a884]' :
+                  svc.status === 'initializing' ? 'bg-[#dfa100]' :
+                  'bg-[#f15c6d]'
+                }`} />
+                <div className="min-w-0">
+                  <div className="text-[#e9edef] truncate">{svc.name} <span className="text-[#667781]">:{svc.port}</span></div>
+                  <div className="text-[10px] text-[#667781] truncate">{svc.detail}</div>
+                </div>
+              </div>
+            ))}
+            {logs?.events && logs.events.slice(-3).map((e, i) => (
+              <div key={i} className="text-[10px] text-[#667781] leading-relaxed border-t border-[#222d34] pt-1">
+                <span className={`font-semibold ${e.source === '[WhatsApp]' ? 'text-[#00a884]' : 'text-[#8696a0]'}`}>{e.source}</span>{' '}
+                {e.message}
+              </div>
+            ))}
+            <button onClick={onOpenLogs} className="block text-[10px] text-[#00a884] hover:underline text-center pt-1 w-full">
+              View full logs →
             </button>
           </div>
         </Section>
