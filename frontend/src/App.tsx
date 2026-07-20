@@ -125,28 +125,48 @@ export default function App() {
     }).catch(() => {})
   }, [leads, currentPage])
 
-  // Poll incoming WhatsApp messages every 3s
-  const lastWaId = useRef(0)
+  // WebSocket: real-time incoming WhatsApp messages.
+  // A backend background poller pulls new WA messages from the WA server every
+  // 3s, matches to leads, saves to DB, and broadcasts to all WS clients here.
+  // No HTTP polling on the FE — this WS subscription is the only delivery channel.
+  //
+  // IMPORTANT: WS URL uses the SAME ORIGIN as the page (nginx proxies /ws/*
+  // to backend:8603). Connecting directly to backend:8603 would fail because
+  // port 8603 is bound to 127.0.0.1 only and not exposed via ufw. Going
+  // through nginx also lets nginx handle TLS termination when HTTPS is added.
+  const wsRef = useRef<WebSocket | null>(null)
   useEffect(() => {
-    const poll = async () => {
-      try {
-        const result = await api.pollIncoming(lastWaId.current)
-        lastWaId.current = result.lastId
-        if (result.messages.length > 0) {
-          loadLeads(1, false)
-          for (const msg of result.messages) {
-            if (selected && msg.lead_id === selected.id) {
-              const ch = await api.listChats(selected.id, selected.current_phone || undefined)
-              setChats(ch)
-              setTimeout(() => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }), 100)
-            }
-          }
-        }
-      } catch {}
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+    const wsUrl = `${proto}://${location.host}/ws/incoming`
+    let ws: WebSocket
+    try {
+      ws = new WebSocket(wsUrl)
+    } catch (e) {
+      console.error('WS connect failed:', e)
+      return
     }
-    const interval = setInterval(poll, 3000)
-    poll()
-    return () => clearInterval(interval)
+    wsRef.current = ws
+    ws.onmessage = (ev) => {
+      let data: any
+      try { data = JSON.parse(ev.data) } catch { return }
+      if (data.type === 'ping') return // keep-alive heartbeat, ignore
+      if (data.type === 'incoming' && data.chat) {
+        // Refresh leads list (last_contact / unread counts may change)
+        loadLeads(1, false)
+        // If the message is for the currently-open lead, append it to chat view
+        if (selected && data.lead_id === selected.id) {
+          setChats(prev => {
+            // De-dup by chat id in case poll already inserted (race safety)
+            if (prev.some(c => c.id === data.chat.id)) return prev
+            return [...prev, data.chat as Chat]
+          })
+          setTimeout(() => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }), 50)
+        }
+      }
+    }
+    ws.onerror = (e) => console.error('WS error:', e)
+    ws.onclose = () => console.warn('WS disconnected — refresh page to reconnect')
+    return () => { ws.close(); wsRef.current = null }
   }, [selected, loadLeads])
 
   const selectLead = useCallback(async (lead: Lead) => {
