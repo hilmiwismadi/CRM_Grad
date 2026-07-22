@@ -107,6 +107,21 @@ export interface Conversation {
   unread: number;
 }
 
+export interface LeadState {
+  id: number;
+  lead_id: number;
+  condition: string;
+  tag: string;
+  contact_node_id: number | null;
+  user_id: number | null;
+  fu_datetime: string | null;
+  gmeet_datetime: string | null;
+  note: string | null;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface User {
   id: number;
   username: string;

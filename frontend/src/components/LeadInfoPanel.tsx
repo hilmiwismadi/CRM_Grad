@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import type { Lead, ContactNode } from '../types'
+import { useState, useEffect } from 'react'
+import type { Lead, ContactNode, LeadState } from '../types'
 import { PIPELINE_STAGES, STAGE_EMOJI } from '../types'
+import { SOP_CONDITIONS, SOP_TAGS, TAG_LABEL, type SopCondition } from '../sopTags'
 import { api } from '../api'
 
 interface Props {
@@ -24,6 +25,55 @@ export default function LeadInfoPanel({ lead, contacts, onStageChange, onLeadUpd
   const [ccRole, setCcRole] = useState('')
   const [ccYear, setCcYear] = useState(2026)
   const [ccFirst, setCcFirst] = useState(false)
+
+  // ── SOP interaction logger ──
+  const [states, setStates] = useState<LeadState[]>([])
+  const [condition, setCondition] = useState<SopCondition>('reply_standard')
+  const [pendingTag, setPendingTag] = useState<string | null>(null)  // tag awaiting a datetime
+  const [dt, setDt] = useState('')
+  const [logNote, setLogNote] = useState('')
+  const [logBusy, setLogBusy] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    api.listLeadStates(lead.id).then(s => { if (alive) setStates(s) }).catch(() => {})
+    setPendingTag(null); setDt(''); setLogNote('')
+    return () => { alive = false }
+  }, [lead.id])
+
+  const activeContactId = contacts.find(c => c.phone === lead.current_phone)?.id ?? null
+
+  async function commitState(tag: string, fu?: string, gmeet?: string) {
+    setLogBusy(true)
+    try {
+      const res = await api.addLeadState(lead.id, {
+        condition, tag,
+        contact_node_id: activeContactId,
+        fu_datetime: fu || null,
+        gmeet_datetime: gmeet || null,
+        note: logNote || null,
+      })
+      setStates(prev => [res.state, ...prev])
+      if (res.advanced_stage) onLeadUpdate({ pipeline_stage: res.advanced_stage as Lead['pipeline_stage'] })
+      setPendingTag(null); setDt(''); setLogNote('')
+    } finally {
+      setLogBusy(false)
+    }
+  }
+
+  function onTagClick(tag: string) {
+    const def = SOP_TAGS.find(t => t.code === tag)!
+    if (def.action === 'set_fu' || def.action === 'set_gmeet') {
+      setPendingTag(tag); setDt('')
+    } else {
+      commitState(tag)
+    }
+  }
+
+  async function removeState(id: number) {
+    await api.removeLeadState(id)
+    setStates(prev => prev.filter(s => s.id !== id))
+  }
 
   const handleSave = async () => {
     await api.updateLead(lead.id, {
@@ -68,6 +118,72 @@ export default function LeadInfoPanel({ lead, contacts, onStageChange, onLeadUpd
                 <option key={s} value={s}>{STAGE_EMOJI[s]} {s.replace(/_/g, ' ')}</option>
               ))}
             </select>
+          </div>
+
+          {/* SOP Interaction Logger */}
+          <div className="border border-[#222d34] rounded-lg p-3 bg-[#0b141a]">
+            <div className="flex items-center justify-between mb-2">
+              <div className="text-xs font-semibold text-[#e9edef]">🗂️ Log Interaction</div>
+              <div className="text-[10px] text-[#667781]">
+                {activeContactId ? `→ ${lead.current_name || lead.current_phone}` : 'no active contact'}
+              </div>
+            </div>
+
+            {/* current stacked states */}
+            {states.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {states.map(s => (
+                  <span key={s.id} className="inline-flex items-center gap-1 text-[10px] bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 rounded-full px-2 py-0.5">
+                    {TAG_LABEL[s.tag] || s.tag}
+                    {s.fu_datetime && <span className="text-[#8696a0]">· FU {s.fu_datetime.replace('T', ' ')}</span>}
+                    {s.gmeet_datetime && <span className="text-[#8696a0]">· 📅 {s.gmeet_datetime.replace('T', ' ')}</span>}
+                    <button onClick={() => removeState(s.id)} className="text-[#8696a0] hover:text-red-400 ml-0.5">✕</button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* condition selector */}
+            <div className="flex gap-1 mb-2">
+              {SOP_CONDITIONS.map(c => (
+                <button key={c.code} onClick={() => { setCondition(c.code); setPendingTag(null) }}
+                  className={`px-2 py-1 rounded text-[10px] font-medium transition-colors ${condition === c.code ? 'bg-[#2a3942] text-[#e9edef]' : 'text-[#8696a0] hover:bg-[#202c33]'}`}>
+                  {c.icon} {c.label}
+                </button>
+              ))}
+            </div>
+
+            {/* tag chips for the selected condition */}
+            <div className="flex flex-wrap gap-1.5">
+              {SOP_TAGS.filter(t => t.condition === condition).map(t => (
+                <button key={t.code} disabled={logBusy} onClick={() => onTagClick(t.code)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors disabled:opacity-50 ${pendingTag === t.code ? 'bg-[#00a884] text-white border-[#00a884]' : 'bg-[#202c33] text-[#d1d7db] border-[#3e4a52] hover:border-[#00a884]'}`}>
+                  + {t.label}{t.action === 'set_fu' ? ' ⏰' : t.action === 'set_gmeet' ? ' 📅' : t.action === 'add_contact' ? ' 👤' : ''}
+                </button>
+              ))}
+            </div>
+
+            {/* datetime prompt for fu/gmeet tags */}
+            {pendingTag && (
+              <div className="mt-2 flex items-center gap-2">
+                <span className="text-[10px] text-[#8696a0]">
+                  {SOP_TAGS.find(t => t.code === pendingTag)?.action === 'set_gmeet' ? 'GMeet date/time:' : 'FU date/time:'}
+                </span>
+                <input type="datetime-local" value={dt} onChange={e => setDt(e.target.value)}
+                  className="px-2 py-1 rounded bg-[#202c33] text-[#e9edef] text-[11px] outline-none" />
+                <button disabled={!dt || logBusy}
+                  onClick={() => {
+                    const isG = SOP_TAGS.find(t => t.code === pendingTag)?.action === 'set_gmeet'
+                    commitState(pendingTag!, isG ? undefined : dt, isG ? dt : undefined)
+                  }}
+                  className="px-2 py-1 rounded bg-[#00a884] text-white text-[11px] font-semibold hover:bg-[#06cf9c] disabled:opacity-50">Add</button>
+                <button onClick={() => { setPendingTag(null); setDt('') }}
+                  className="px-2 py-1 text-[11px] text-[#8696a0] hover:text-[#e9edef]">Cancel</button>
+              </div>
+            )}
+
+            <input value={logNote} onChange={e => setLogNote(e.target.value)} placeholder="optional note for this interaction…"
+              className="w-full mt-2 px-2 py-1 rounded bg-[#202c33] text-[#e9edef] text-[11px] outline-none placeholder:text-[#4a5a63]" />
           </div>
 
           {/* Edit fields */}

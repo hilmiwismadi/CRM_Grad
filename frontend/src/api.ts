@@ -1,4 +1,4 @@
-import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User } from './types';
+import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User, LeadState } from './types';
 
 const BASE = '/api';
 
@@ -65,6 +65,16 @@ export const api = {
     post<User>('/users', data),
   updateUser: (id: number, data: Partial<{ display_name: string; role: string; active: boolean; password: string }>) =>
     post<User>(`/users/${id}`, data),
+
+  // ── SOP Tracker: lead states / interactions ──
+  listLeadStates: (leadId: number) => get<LeadState[]>(`/leads/${leadId}/states`),
+  addLeadState: (leadId: number, data: {
+    condition: string; tag: string; contact_node_id?: number | null;
+    fu_datetime?: string | null; gmeet_datetime?: string | null; note?: string | null;
+  }) => post<{ state: LeadState; advanced_stage: string | null }>(`/leads/${leadId}/states`, data),
+  updateLeadState: (id: number, data: { fu_datetime?: string; gmeet_datetime?: string; note?: string }) =>
+    post<LeadState>(`/states/${id}`, data),
+  removeLeadState: (id: number) => post<{ ok: boolean }>(`/states/${id}/remove`),
 
   listLeads: (tab?: string, search?: string, page?: number, perPage?: number) =>
     get<LeadsResponse>(`/leads?tab=${tab || 'all'}&search=${encodeURIComponent(search || '')}&page=${page || 1}&per_page=${perPage || 25}`),

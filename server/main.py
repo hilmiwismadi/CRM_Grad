@@ -19,7 +19,9 @@ from llm_service import generate_reply
 from sync_service import sync_scraper_to_crm
 from db import DB_PATH, report_category_stats, count_total_leads, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
 from db import count_users, get_user_by_username, get_user_by_id, list_users, create_user, update_user
+from db import add_lead_state, list_lead_states, get_lead_state, update_lead_state, remove_lead_state, list_lead_activity
 import auth
+import constants
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Depends, Header, Request
 from fastapi.responses import JSONResponse
@@ -92,6 +94,18 @@ class UserUpdate(BaseModel):
 
 class ChangePasswordPayload(BaseModel):
     old_password: str; new_password: str
+
+class StateCreate(BaseModel):
+    condition: str; tag: str
+    contact_node_id: Optional[int] = None
+    fu_datetime: Optional[str] = None
+    gmeet_datetime: Optional[str] = None
+    note: Optional[str] = None
+
+class StateUpdate(BaseModel):
+    fu_datetime: Optional[str] = None
+    gmeet_datetime: Optional[str] = None
+    note: Optional[str] = None
 
 # ── Auth helpers ─────────────────────────────────────────────
 
@@ -251,6 +265,57 @@ def edit_user(user_id: int, data: UserUpdate, _: dict = Depends(require_manager)
     if not u:
         raise HTTPException(404, "User not found")
     return _public_user(u)
+
+# ═══════════════════════════════════════════════════════════
+# SOP Tracker — Lead States & Activity
+# ═══════════════════════════════════════════════════════════
+
+@app.get("/api/sop/meta")
+def sop_meta(_: dict = Depends(current_user)):
+    """Taxonomy for the interaction logger UI."""
+    return {"conditions": list(constants.SOP_CONDITIONS), "tags": constants.SOP_TAGS}
+
+@app.get("/api/leads/{lead_id}/states")
+def get_lead_states(lead_id: int, _: dict = Depends(current_user)):
+    return list_lead_states(lead_id, active_only=True)
+
+@app.post("/api/leads/{lead_id}/states")
+def add_state(lead_id: int, data: StateCreate, user: dict = Depends(current_user)):
+    tagdef = constants.SOP_TAGS.get(data.tag)
+    if not tagdef:
+        raise HTTPException(400, "Unknown tag")
+    if data.condition not in constants.SOP_CONDITIONS or tagdef["condition"] != data.condition:
+        raise HTTPException(400, "Tag does not belong to that condition")
+    lead = get_lead(lead_id)
+    if not lead:
+        raise HTTPException(404, "Lead not found")
+    advance = constants.compute_stage_advance(lead.get("pipeline_stage"), data.tag)
+    state = add_lead_state(
+        lead_id, data.condition, data.tag,
+        user_id=user["id"], contact_node_id=data.contact_node_id,
+        fu_datetime=data.fu_datetime, gmeet_datetime=data.gmeet_datetime,
+        note=data.note, advance_stage=advance,
+    )
+    return {"state": state, "advanced_stage": advance}
+
+@app.post("/api/states/{state_id}")
+def edit_state(state_id: int, data: StateUpdate, user: dict = Depends(current_user)):
+    updated = update_lead_state(state_id, data.model_dump(exclude_none=True), user_id=user["id"])
+    if not updated:
+        raise HTTPException(404, "State not found")
+    return updated
+
+@app.post("/api/states/{state_id}/remove")
+def delete_state(state_id: int, user: dict = Depends(current_user)):
+    ok = remove_lead_state(state_id, user_id=user["id"])
+    if not ok:
+        raise HTTPException(404, "State not found")
+    return {"ok": True}
+
+@app.get("/api/activity")
+def get_activity(lead_id: Optional[int] = None, date: Optional[str] = None,
+                 user_id: Optional[int] = None, _: dict = Depends(current_user)):
+    return list_lead_activity(lead_id=lead_id, date=date, user_id=user_id)
 
 # ═══════════════════════════════════════════════════════════
 # REST Endpoints

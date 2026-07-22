@@ -712,3 +712,105 @@ def update_user(user_id: int, data: dict) -> Optional[dict]:
         conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", [*updates.values(), user_id])
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     return dict(row) if row else None
+
+
+# ─── LEAD STATES + ACTIVITY (Daily SOP Tracker) ───────────────
+
+def _insert_activity(conn, lead_id: int, action: str, *, lead_state_id=None,
+                     condition=None, tag=None, contact_node_id=None, user_id=None, detail=None):
+    conn.execute(
+        """INSERT INTO lead_activity
+           (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail),
+    )
+
+
+def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
+                   contact_node_id=None, fu_datetime=None, gmeet_datetime=None,
+                   note=None, advance_stage: Optional[str] = None) -> dict:
+    """Stack a state on a lead + write the activity row (+ optional monotonic stage advance),
+    all in one transaction. This is the single write path for interactions."""
+    now = datetime.now().isoformat()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO lead_states
+               (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note),
+        )
+        state_id = cur.lastrowid
+        _insert_activity(conn, lead_id, "add_state", lead_state_id=state_id, condition=condition,
+                         tag=tag, contact_node_id=contact_node_id, user_id=user_id, detail=note)
+        if advance_stage:
+            conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?",
+                         (advance_stage, now, lead_id))
+            _insert_activity(conn, lead_id, "stage_advance", user_id=user_id, detail=advance_stage)
+        row = conn.execute("SELECT * FROM lead_states WHERE id = ?", (state_id,)).fetchone()
+    return dict(row)
+
+
+def list_lead_states(lead_id: int, active_only: bool = True) -> list[dict]:
+    q = "SELECT * FROM lead_states WHERE lead_id = ?"
+    if active_only:
+        q += " AND is_active = 1"
+    q += " ORDER BY created_at DESC, id DESC"
+    with get_conn() as conn:
+        rows = conn.execute(q, (lead_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_lead_state(state_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM lead_states WHERE id = ?", (state_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def update_lead_state(state_id: int, data: dict, *, user_id=None) -> Optional[dict]:
+    allowed = {"fu_datetime", "gmeet_datetime", "note"}
+    updates = {k: v for k, v in data.items() if k in allowed and v is not None}
+    if not updates:
+        return get_lead_state(state_id)
+    updates["updated_at"] = datetime.now().isoformat()
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE lead_states SET {set_clause} WHERE id = ?", [*updates.values(), state_id])
+        row = conn.execute("SELECT * FROM lead_states WHERE id = ?", (state_id,)).fetchone()
+        if row:
+            action = "set_gmeet" if "gmeet_datetime" in updates else ("set_fu" if "fu_datetime" in updates else "edit_state")
+            _insert_activity(conn, row["lead_id"], action, lead_state_id=state_id,
+                             tag=row["tag"], user_id=user_id)
+    return dict(row) if row else None
+
+
+def remove_lead_state(state_id: int, *, user_id=None) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM lead_states WHERE id = ?", (state_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("UPDATE lead_states SET is_active = 0, updated_at = ? WHERE id = ?",
+                     (datetime.now().isoformat(), state_id))
+        _insert_activity(conn, row["lead_id"], "remove_state", lead_state_id=state_id,
+                         tag=row["tag"], user_id=user_id)
+    return True
+
+
+def list_lead_activity(lead_id: Optional[int] = None, date: Optional[str] = None,
+                       user_id: Optional[int] = None, limit: int = 500) -> list[dict]:
+    clauses, params = [], []
+    if lead_id is not None:
+        clauses.append("a.lead_id = ?"); params.append(lead_id)
+    if date:
+        clauses.append("date(a.created_at) = ?"); params.append(date)
+    if user_id is not None:
+        clauses.append("a.user_id = ?"); params.append(user_id)
+    where = "WHERE " + " AND ".join(clauses) if clauses else ""
+    sql = f"""SELECT a.*, l.event_title, l.event_organizer, u.display_name AS user_name
+              FROM lead_activity a
+              LEFT JOIN leads l ON l.id = a.lead_id
+              LEFT JOIN users u ON u.id = a.user_id
+              {where} ORDER BY a.created_at DESC, a.id DESC LIMIT ?"""
+    params.append(limit)
+    with get_conn() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
