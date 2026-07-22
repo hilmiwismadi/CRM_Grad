@@ -18,8 +18,11 @@ from wa_client import get_wa_status, poll_incoming, phone_matches, send_wa_messa
 from llm_service import generate_reply
 from sync_service import sync_scraper_to_crm
 from db import DB_PATH, report_category_stats, count_total_leads, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
+from db import count_users, get_user_by_username, get_user_by_id, list_users, create_user, update_user
+import auth
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Depends, Header, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
@@ -77,6 +80,60 @@ class TemplateUpdate(BaseModel):
     message: Optional[str] = None; variables: Optional[str] = None
     llm_context: Optional[str] = None; enabled: Optional[bool] = None
 
+class LoginPayload(BaseModel):
+    username: str; password: str
+
+class UserCreate(BaseModel):
+    username: str; display_name: str; password: str; role: str = "sales"
+
+class UserUpdate(BaseModel):
+    display_name: Optional[str] = None; role: Optional[str] = None
+    active: Optional[bool] = None; password: Optional[str] = None
+
+class ChangePasswordPayload(BaseModel):
+    old_password: str; new_password: str
+
+# ── Auth helpers ─────────────────────────────────────────────
+
+def _public_user(u: dict) -> dict:
+    """Strip the password hash before returning a user to clients."""
+    return {k: v for k, v in u.items() if k != "password_hash"}
+
+def _extract_token(authorization: Optional[str]) -> Optional[str]:
+    if not authorization:
+        return None
+    parts = authorization.split()
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1]
+    return authorization  # allow raw token too
+
+def current_user(authorization: Optional[str] = Header(default=None)) -> dict:
+    """FastAPI dependency: resolves the logged-in user from the Bearer token."""
+    payload = auth.verify_token(_extract_token(authorization) or "")
+    if not payload:
+        raise HTTPException(401, "Not authenticated")
+    user = get_user_by_id(payload["uid"])
+    if not user or not user.get("active"):
+        raise HTTPException(401, "User inactive or not found")
+    return user
+
+def require_manager(user: dict = Depends(current_user)) -> dict:
+    if user.get("role") != "manager":
+        raise HTTPException(403, "Manager role required")
+    return user
+
+def _seed_initial_users():
+    """Seed the initial roster once (only if no users exist yet)."""
+    if count_users() > 0:
+        return
+    seed = [
+        ("dzaki@av.com", "Dzaki", "lead123", "manager"),
+        ("yahya@av.com", "Yahya", "yhy12", "sales"),
+    ]
+    for username, display, pw, role in seed:
+        create_user(username, display, auth.hash_password(pw), role=role, must_change_pw=False)
+    _log_event("[Auth]", f"Seeded {len(seed)} initial user account(s)")
+
 # ── App ─────────────────────────────────────────────────────
 
 UPLOAD_DIR = Path(os.path.dirname(os.path.dirname(__file__))) / "uploads"
@@ -84,7 +141,7 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db(); seed_templates()
+    init_db(); seed_templates(); _seed_initial_users()
     _log_event("[API]", "Server started on :8603")
 
     # Background poller: pulls new WA messages from the WA server's /incoming
@@ -123,6 +180,77 @@ async def log_requests(request, call_next):
     if "/api" in path and "/poll" not in path and "/logs" not in path:
         _log_event("[API]", f"{request.method} {path} -> {response.status_code}")
     return response
+
+# Whole-app auth gate: every /api/* call needs a valid token except the login endpoint.
+# (/uploads stays public so WA-shared PDF links keep working; /ws is gated in its handler.)
+_AUTH_EXEMPT = {"/api/auth/login"}
+
+@app.middleware("http")
+async def auth_gate(request: Request, call_next):
+    path = request.url.path
+    if request.method == "OPTIONS" or not path.startswith("/api") or path in _AUTH_EXEMPT:
+        return await call_next(request)
+    token = _extract_token(request.headers.get("authorization"))
+    if not auth.verify_token(token or ""):
+        return JSONResponse({"detail": "Not authenticated"}, status_code=401)
+    return await call_next(request)
+
+# ═══════════════════════════════════════════════════════════
+# Auth & Users
+# ═══════════════════════════════════════════════════════════
+
+@app.post("/api/auth/login")
+def login(data: LoginPayload):
+    user = get_user_by_username(data.username)
+    if not user or not user.get("active") or not auth.verify_password(data.password, user["password_hash"]):
+        raise HTTPException(401, "Invalid username or password")
+    token = auth.create_token(user["id"], user["role"])
+    _log_event("[Auth]", f"Login: {user['username']} ({user['role']})")
+    return {"token": token, "user": _public_user(user)}
+
+@app.get("/api/auth/me")
+def auth_me(user: dict = Depends(current_user)):
+    return _public_user(user)
+
+@app.post("/api/auth/logout")
+def logout(user: dict = Depends(current_user)):
+    # Stateless tokens — client discards it. Endpoint exists for symmetry/logging.
+    _log_event("[Auth]", f"Logout: {user['username']}")
+    return {"ok": True}
+
+@app.post("/api/auth/change-password")
+def change_password(data: ChangePasswordPayload, user: dict = Depends(current_user)):
+    if not auth.verify_password(data.old_password, user["password_hash"]):
+        raise HTTPException(400, "Current password is incorrect")
+    if len(data.new_password) < 4:
+        raise HTTPException(400, "New password too short")
+    update_user(user["id"], {"password_hash": auth.hash_password(data.new_password), "must_change_pw": 0})
+    return {"ok": True}
+
+@app.get("/api/users")
+def get_users(_: dict = Depends(require_manager)):
+    return list_users()
+
+@app.post("/api/users")
+def add_user(data: UserCreate, _: dict = Depends(require_manager)):
+    if get_user_by_username(data.username):
+        raise HTTPException(400, "Username already exists")
+    if data.role not in ("sales", "manager"):
+        raise HTTPException(400, "Invalid role")
+    u = create_user(data.username, data.display_name, auth.hash_password(data.password), role=data.role)
+    return _public_user(u)
+
+@app.post("/api/users/{user_id}")
+def edit_user(user_id: int, data: UserUpdate, _: dict = Depends(require_manager)):
+    patch: dict = {}
+    if data.display_name is not None: patch["display_name"] = data.display_name
+    if data.role is not None: patch["role"] = data.role
+    if data.active is not None: patch["active"] = int(data.active)
+    if data.password: patch["password_hash"] = auth.hash_password(data.password)
+    u = update_user(user_id, patch)
+    if not u:
+        raise HTTPException(404, "User not found")
+    return _public_user(u)
 
 # ═══════════════════════════════════════════════════════════
 # REST Endpoints
@@ -623,6 +751,7 @@ def search_lead_by_name_endpoint(name: str):
 @app.websocket("/ws/incoming")
 async def ws_incoming(ws: WebSocket):
     """WebSocket endpoint for real-time incoming message push.
+    Auth: token passed as ?token=... query param (browsers can't set WS headers).
     This endpoint does NOT poll or match messages — that logic lives solely in
     process_incoming_once() (driven by the background poller in lifespan()).
     This endpoint only:
@@ -632,6 +761,9 @@ async def ws_incoming(ws: WebSocket):
       3. Stays open until client disconnects
     Broadcasts are initiated by process_incoming_once() after a chat is saved.
     """
+    if not auth.verify_token(ws.query_params.get("token") or ""):
+        await ws.close(code=1008)  # policy violation — unauthenticated
+        return
     await manager.connect(ws)
     try:
         while True:

@@ -47,6 +47,12 @@ def init_db():
             conn.execute("ALTER TABLE leads ADD COLUMN deal_info TEXT DEFAULT '{}'")
         except sqlite3.OperationalError:
             pass
+        try:
+            conn.execute("ALTER TABLE leads ADD COLUMN source TEXT DEFAULT 'scraped'")
+            # Backfill: leads without a scraper origin are manually added
+            conn.execute("UPDATE leads SET source = 'manual' WHERE scraper_post_id IS NULL")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS leads (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -162,6 +168,53 @@ def init_db():
                 created_at   TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
             );
+
+            -- ─── Daily SOP Tracker (additive) ───────────────────────
+            CREATE TABLE IF NOT EXISTS users (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                username      TEXT NOT NULL UNIQUE,
+                display_name  TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                role          TEXT NOT NULL DEFAULT 'sales',   -- 'sales' | 'manager'
+                active        INTEGER NOT NULL DEFAULT 1,
+                must_change_pw INTEGER NOT NULL DEFAULT 0,
+                created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS lead_states (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                lead_id         INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                condition       TEXT NOT NULL,   -- new_lead | reply_standard | reply_prev_year
+                tag             TEXT NOT NULL,   -- see constants.SOP_TAGS
+                contact_node_id INTEGER REFERENCES contact_nodes(id) ON DELETE SET NULL,
+                user_id         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                fu_datetime     TEXT,
+                gmeet_datetime  TEXT,
+                note            TEXT,
+                is_active       INTEGER NOT NULL DEFAULT 1,
+                created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_lead_states_lead ON lead_states(lead_id);
+            CREATE INDEX IF NOT EXISTS idx_lead_states_tag  ON lead_states(tag);
+
+            CREATE TABLE IF NOT EXISTS lead_activity (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                lead_id         INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                lead_state_id   INTEGER,
+                action          TEXT NOT NULL,   -- add_state | remove_state | set_fu | set_gmeet | add_contact | manual_lead
+                condition       TEXT,
+                tag             TEXT,
+                contact_node_id INTEGER,
+                user_id         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                detail          TEXT,
+                created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_activity_lead ON lead_activity(lead_id);
+            CREATE INDEX IF NOT EXISTS idx_activity_day  ON lead_activity(created_at);
+            CREATE INDEX IF NOT EXISTS idx_activity_user ON lead_activity(user_id);
         """)
 
 # ─── LEAD CRUD ───────────────────────────────────────────────
@@ -607,4 +660,55 @@ def add_sync_log(total: int, imported: int, skipped: int, no_phone: int,
 def get_last_sync() -> Optional[dict]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM sync_log ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+# ─── USERS / AUTH (Daily SOP Tracker) ─────────────────────────
+
+def count_users() -> int:
+    with get_conn() as conn:
+        return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def get_user_by_username(username: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_id(user_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_users() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, username, display_name, role, active, must_change_pw, created_at FROM users ORDER BY id"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_user(username: str, display_name: str, password_hash: str,
+                role: str = "sales", must_change_pw: bool = False) -> dict:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO users (username, display_name, password_hash, role, must_change_pw)
+               VALUES (?, ?, ?, ?, ?)""",
+            (username, display_name, password_hash, role, int(must_change_pw)),
+        )
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def update_user(user_id: int, data: dict) -> Optional[dict]:
+    allowed = {"display_name", "role", "active", "password_hash", "must_change_pw"}
+    updates = {k: v for k, v in data.items() if k in allowed and v is not None}
+    if not updates:
+        return get_user_by_id(user_id)
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", [*updates.values(), user_id])
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     return dict(row) if row else None

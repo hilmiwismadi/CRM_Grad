@@ -107,6 +107,16 @@ export interface Conversation {
   unread: number;
 }
 
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'manager' | 'sales';
+  active: number;
+  must_change_pw?: number;
+  created_at?: string;
+}
+
 export interface SalesReport {
   id: number;
   period_start: string;

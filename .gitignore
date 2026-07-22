@@ -1,8 +1,17 @@
 # Database
 crm.db
+*.db
+*.db-wal
+*.db-shm
+crm.db.bak-*
+crm.db.predeploy-*
+
+# Local redundancy backups pulled from VPS (production data — never commit)
+db-backups/
 
 # Environment
 .env
+.auth_secret
 
 # Python cache
 __pycache__/

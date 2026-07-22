@@ -10,8 +10,8 @@ import LogsPage from './components/LogsPage'
 import LeadsTable from './components/LeadsTable'
 import TemplateManager from './components/TemplateManager'
 import SalesReportPage from './components/SalesReport'
-import { api } from './api'
-import type { Lead, Chat, Template, ContactNode } from './types'
+import { api, getToken } from './api'
+import type { Lead, Chat, Template, ContactNode, User } from './types'
 
 const PAGE_ROUTES: Record<string, string> = {
   '/': 'chat',
@@ -38,7 +38,7 @@ function navigateTo(page: string) {
   window.dispatchEvent(new Event('popstate'))
 }
 
-export default function App() {
+export default function App({ user, onLogout }: { user?: User | null; onLogout?: () => void }) {
   const [leads, setLeads] = useState<Lead[]>([])
   const [allLeads, setAllLeads] = useState<Lead[]>([])
   const [total, setTotal] = useState(0)
@@ -137,7 +137,7 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null)
   useEffect(() => {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const wsUrl = `${proto}://${location.host}/ws/incoming`
+    const wsUrl = `${proto}://${location.host}/ws/incoming?token=${encodeURIComponent(getToken() || '')}`
     let ws: WebSocket
     try {
       ws = new WebSocket(wsUrl)
@@ -246,7 +246,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-[#0b141a]">
-      <Topbar waReady={waReady} waCount={waCount} totalLeads={totalLeads} page={currentPage} onPageChange={(p) => { setCurrentPage(p); navigateTo(p) }} />
+      <Topbar waReady={waReady} waCount={waCount} totalLeads={totalLeads} page={currentPage} onPageChange={(p) => { setCurrentPage(p); navigateTo(p) }} user={user} onLogout={onLogout} />
 
       <div className="flex flex-1 overflow-hidden">
         {currentPage === 'chat' && (

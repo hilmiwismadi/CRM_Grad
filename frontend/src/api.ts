@@ -1,28 +1,47 @@
-import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary } from './types';
+import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User } from './types';
 
 const BASE = '/api';
 
+// ── Auth token (persisted in localStorage) ──────────────────
+const TOKEN_KEY = 'crm_token';
+export function getToken(): string | null { return localStorage.getItem(TOKEN_KEY); }
+export function setToken(t: string | null) {
+  if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY);
+}
+// Called on any 401 so the app can bounce back to the login screen.
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn; }
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const t = getToken();
+  return t ? { ...extra, Authorization: `Bearer ${t}` } : extra;
+}
+
+function handle401(status: number) {
+  if (status === 401) { setToken(null); onUnauthorized?.(); }
+}
+
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`);
-  if (!res.ok) throw new Error(`GET ${path}: ${res.status}`);
+  const res = await fetch(`${BASE}${path}`, { headers: authHeaders() });
+  if (!res.ok) { handle401(res.status); throw new Error(`GET ${path}: ${res.status}`); }
   return res.json();
 }
 
 async function post<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`POST ${path}: ${res.status}`);
+  if (!res.ok) { handle401(res.status); throw new Error(`POST ${path}: ${res.status}`); }
   return res.json();
 }
 
 async function postFile<T>(path: string, file: File): Promise<T> {
   const form = new FormData()
   form.append('file', file)
-  const res = await fetch(`${BASE}${path}`, { method: 'POST', body: form })
-  if (!res.ok) throw new Error(`POST ${path}: ${res.status}`)
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', body: form, headers: authHeaders() })
+  if (!res.ok) { handle401(res.status); throw new Error(`POST ${path}: ${res.status}`) }
   return res.json()
 }
 
@@ -34,6 +53,19 @@ export interface LeadsResponse {
 }
 
 export const api = {
+  // ── Auth ──
+  login: (username: string, password: string) =>
+    post<{ token: string; user: User }>('/auth/login', { username, password }),
+  me: () => get<User>('/auth/me'),
+  logout: () => post<{ ok: boolean }>('/auth/logout'),
+  changePassword: (old_password: string, new_password: string) =>
+    post<{ ok: boolean }>('/auth/change-password', { old_password, new_password }),
+  listUsers: () => get<User[]>('/users'),
+  createUser: (data: { username: string; display_name: string; password: string; role: string }) =>
+    post<User>('/users', data),
+  updateUser: (id: number, data: Partial<{ display_name: string; role: string; active: boolean; password: string }>) =>
+    post<User>(`/users/${id}`, data),
+
   listLeads: (tab?: string, search?: string, page?: number, perPage?: number) =>
     get<LeadsResponse>(`/leads?tab=${tab || 'all'}&search=${encodeURIComponent(search || '')}&page=${page || 1}&per_page=${perPage || 25}`),
 
