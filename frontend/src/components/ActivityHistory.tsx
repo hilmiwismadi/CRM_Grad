@@ -6,6 +6,9 @@ import { TAG_LABEL } from '../sopTags'
 const tagLabel = (t?: string | null) =>
   t ? (TAG_LABEL[t] || ({ ghosted: 'Ghosted', deal: 'Deal' } as Record<string, string>)[t] || t) : ''
 
+// Normalize timestamp for display (handles ISO 'T'/microseconds + plain formats).
+const fmtWhen = (s: string) => (s || '').replace('T', ' ').slice(0, 19)
+
 function describe(a: ActivityRow): { icon: string; text: string } {
   const tl = tagLabel(a.tag)
   switch (a.action) {
@@ -78,7 +81,7 @@ export default function ActivityHistory({ onBack }: { onBack: () => void }) {
                 const d = describe(a)
                 return (
                   <tr key={a.id} className="border-b border-[#1a252c] hover:bg-[#141f26]">
-                    <td className="py-2 pr-4 text-[#8696a0] whitespace-nowrap">{a.created_at}</td>
+                    <td className="py-2 pr-4 text-[#8696a0] whitespace-nowrap">{fmtWhen(a.created_at)}</td>
                     <td className="py-2 pr-4 text-[#e9edef] whitespace-nowrap">{a.user_name || '—'}</td>
                     <td className="py-2 pr-4">
                       <span className="text-[#e9edef]">{a.event_title || `Lead #${a.lead_id}`}</span>

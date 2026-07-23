@@ -746,8 +746,8 @@ def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
     `at_date` (YYYY-MM-DD) back-dates the activity to a specific day (for weekly recap)."""
     now = datetime.now().isoformat()
     _today = datetime.now().strftime("%Y-%m-%d")
-    # Real timestamp for today / real-time logs; noon only for genuine past back-dating (recap).
-    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else now
+    # Consistent 'YYYY-MM-DD HH:MM:SS' format. Real time for today; noon for genuine past back-dating.
+    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_conn() as conn:
         existing = conn.execute(
             "SELECT * FROM lead_states WHERE lead_id = ? AND tag = ? AND is_active = 1 LIMIT 1",
@@ -946,7 +946,7 @@ def classify_terminal(lead_id: int, column: str, user_id: Optional[int] = None,
         return None
     now = datetime.now().isoformat()
     _today = datetime.now().strftime("%Y-%m-%d")
-    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else now
+    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_conn() as conn:
         conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?", (stage, now, lead_id))
         _insert_activity(conn, lead_id, log_action, tag=column, user_id=user_id,
@@ -964,11 +964,12 @@ def list_lead_activity(lead_id: Optional[int] = None, date: Optional[str] = None
     if user_id is not None:
         clauses.append("a.user_id = ?"); params.append(user_id)
     where = "WHERE " + " AND ".join(clauses) if clauses else ""
+    # ORDER BY id = true insertion order (robust against mixed timestamp formats)
     sql = f"""SELECT a.*, l.event_title, l.event_organizer, u.display_name AS user_name
               FROM lead_activity a
               LEFT JOIN leads l ON l.id = a.lead_id
               LEFT JOIN users u ON u.id = a.user_id
-              {where} ORDER BY a.created_at DESC, a.id DESC LIMIT ?"""
+              {where} ORDER BY a.id DESC LIMIT ?"""
     params.append(limit)
     with get_conn() as conn:
         rows = conn.execute(sql, params).fetchall()
