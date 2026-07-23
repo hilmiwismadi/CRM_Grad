@@ -107,7 +107,10 @@ export interface Conversation {
   unread: number;
 }
 
-export interface DailyKanbanLead { id: number; title: string; organizer: string; }
+export interface DailyKanbanLead {
+  id: number; title: string; organizer: string;
+  fu?: string | null; gmeet?: string | null;
+}
 export interface DailyKanbanDay {
   date: string;
   total: number;

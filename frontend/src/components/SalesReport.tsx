@@ -2,53 +2,8 @@ import { useState, useEffect } from 'react'
 import { api } from '../api'
 import type { SalesReport, SalesSummary, Lead } from '../types'
 import DailyKanban from './DailyKanban'
-
-// Structured deal info sections (flexible bullet list per section)
-const DEAL_SECTIONS = [
-  { key: 'event_name', label: 'Event Name', placeholder: 'Skipi' },
-  { key: 'instagram', label: 'Instagram', placeholder: 'https://www.instagram.com/...' },
-  { key: 'eo', label: 'EO', placeholder: 'SMA IPEKA Puri' },
-  { key: 'event_lomba', label: 'Event Lomba', placeholder: 'Debat\nBCC\nKonser Hindia' },
-  { key: 'timeline', label: 'Timeline', placeholder: '20 Juli: Pembukaan pendaftaran\n23 Oktober: D-Day' },
-  { key: 'price_range', label: 'Price Range', placeholder: 'Pendaftaran: Rp200.000–Rp250.000' },
-  { key: 'quantity_estimated', label: 'Quantity Estimated', placeholder: 'Lomba: ±100 pendaftar' },
-  { key: 'fee_proposed', label: 'Fee Proposed', placeholder: 'Lomba: Rp22.500 × 100 = Rp2.250.000' },
-  { key: 'sponsor_proposed', label: 'Sponsor Proposed', placeholder: 'Rp1.500.000' },
-  { key: 'bottleneck', label: 'Bottleneck', placeholder: 'DP 50% saat MoU' },
-] as const
-
-type DealInfoText = Record<string, string>
-
-// Parse stored deal_info JSON into per-section textarea text (bullets = lines)
-function parseDealInfo(raw: string | null | undefined): DealInfoText {
-  let obj: Record<string, unknown> = {}
-  try { obj = raw ? JSON.parse(raw) : {} } catch { obj = {} }
-  const res: DealInfoText = {}
-  for (const s of DEAL_SECTIONS) {
-    const v = obj[s.key]
-    if (Array.isArray(v)) res[s.key] = v.join('\n')
-    else if (typeof v === 'string') res[s.key] = v
-    else res[s.key] = ''
-  }
-  return res
-}
-
-// Serialize per-section text back into { key: string[] } JSON
-function serializeDealInfo(text: DealInfoText): string {
-  const obj: Record<string, string[]> = {}
-  for (const s of DEAL_SECTIONS) {
-    obj[s.key] = (text[s.key] || '')
-      .split('\n')
-      .map(l => l.replace(/\s+$/, ''))
-      .filter(l => l.trim() !== '')
-  }
-  return JSON.stringify(obj)
-}
-
-function dealInfoHasContent(raw: string | null | undefined): boolean {
-  const parsed = parseDealInfo(raw)
-  return Object.values(parsed).some(v => v.trim() !== '')
-}
+import DealInfoEditor from './DealInfoEditor'
+import { dealInfoHasContent } from '../dealInfo'
 
 const CATEGORIES = [
   { key: 'follow_up', label: 'Follow Up', color: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/30', icon: '📋' },
@@ -184,20 +139,6 @@ function DealInfoModal({
   onClose: () => void
   onSaved: (updated: Lead) => void
 }) {
-  const [text, setText] = useState<DealInfoText>(() => parseDealInfo(lead.deal_info))
-  const [saving, setSaving] = useState(false)
-
-  async function handleSave() {
-    setSaving(true)
-    try {
-      const updated = await api.updateLead(lead.id, { deal_info: serializeDealInfo(text) })
-      onSaved(updated)
-      onClose()
-    } finally {
-      setSaving(false)
-    }
-  }
-
   const title = lead.event_title || lead.event_organizer || `Lead #${lead.id}`
 
   const infoRows: { label: string; value: string | null; ig?: boolean }[] = [
@@ -245,35 +186,16 @@ function DealInfoModal({
             </div>
           </div>
 
-          {/* Right: deal info sections */}
+          {/* Right: deal info sections (shared editor) */}
           <div className="flex-1 overflow-y-auto p-6">
-            <div className="grid grid-cols-2 gap-4">
-              {DEAL_SECTIONS.map(s => (
-                <div key={s.key} className={s.key === 'bottleneck' ? 'col-span-2' : ''}>
-                  <label className="text-xs text-[#8696a0] font-semibold block mb-1">{s.label}</label>
-                  <textarea
-                    value={text[s.key] || ''}
-                    onChange={e => setText(prev => ({ ...prev, [s.key]: e.target.value }))}
-                    placeholder={s.placeholder}
-                    rows={3}
-                    className="w-full bg-[#2a3942] text-[#e9edef] rounded-lg px-3 py-2 border border-[#222d34] text-sm resize-y placeholder:text-[#4a5a63]" />
-                </div>
-              ))}
-            </div>
-            <div className="text-[10px] text-[#667781] mt-2">
-              💡 One bullet per line. Indent with spaces for sub-points.
-            </div>
+            <DealInfoEditor lead={lead} onSaved={onSaved} />
           </div>
         </div>
 
         {/* Footer */}
         <div className="flex gap-2 justify-end px-6 py-4 border-t border-[#222d34]">
           <button onClick={onClose}
-            className="px-4 py-2 text-sm text-[#8696a0] hover:text-[#e9edef]">Cancel</button>
-          <button onClick={handleSave} disabled={saving}
-            className="px-4 py-2 bg-[#00a884] text-white rounded-lg text-sm font-semibold hover:bg-[#06cf9c] disabled:opacity-50">
-            {saving ? 'Saving…' : 'Save'}
-          </button>
+            className="px-4 py-2 text-sm text-[#8696a0] hover:text-[#e9edef]">Close</button>
         </div>
       </div>
     </div>

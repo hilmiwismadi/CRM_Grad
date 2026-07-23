@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { api } from '../api'
 import type { DailyKanbanResponse, DailyKanbanLead, Lead } from '../types'
 import InteractionLogger from './InteractionLogger'
+import DealInfoEditor from './DealInfoEditor'
 
 // Daily kanban columns (weekly buckets + Approached). Drag a card into a column
 // to log an interaction; click a card to open the interaction logger.
@@ -19,6 +20,18 @@ export default function DailyKanban({ start, end }: { start: string; end: string
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [loggerTarget, setLoggerTarget] = useState<{ lead: DailyKanbanLead; date: string } | null>(null)
   const [addDate, setAddDate] = useState<string | null>(null)
+  const [showDeal, setShowDeal] = useState(false)
+  const [dealLead, setDealLead] = useState<Lead | null>(null)
+
+  function openLogger(lead: DailyKanbanLead, date: string) {
+    setShowDeal(false); setDealLead(null); setLoggerTarget({ lead, date })
+  }
+  async function toggleDeal() {
+    if (!showDeal && !dealLead && loggerTarget) {
+      try { setDealLead(await api.getLead(loggerTarget.lead.id)) } catch { /* ignore */ }
+    }
+    setShowDeal(v => !v)
+  }
 
   const today = new Date().toLocaleDateString('en-CA')  // YYYY-MM-DD (local)
   const includesToday = start <= today && today <= end
@@ -121,18 +134,29 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                         {c.icon} {c.label}
                       </div>
                       <div className="space-y-1">
-                        {(day.columns[c.key] || []).map(l => (
+                        {(day.columns[c.key] || []).map(l => {
+                          const dt = c.key === 'gmeet' ? l.gmeet : c.key === 'follow_up' ? l.fu : null
+                          const overdue = !!dt && dt.slice(0, 10) <= today
+                          return (
                           <div key={l.id} draggable
                             onDragStart={e => e.dataTransfer.setData('leadId', String(l.id))}
                             title="Click to log · drag to reclassify"
-                            className="group flex items-center gap-1 text-[11px] text-[#d1d7db] bg-[#202c33] rounded px-2 py-1 border border-transparent hover:border-[#00a884]">
-                            <span onClick={() => setLoggerTarget({ lead: l, date: day.date })}
-                              className="flex-1 truncate cursor-pointer">{l.organizer || l.title}</span>
+                            className="group flex items-start gap-1 text-[11px] bg-[#202c33] rounded px-2 py-1 border border-transparent hover:border-[#00a884]">
+                            <div onClick={() => openLogger(l, day.date)}
+                              className="flex-1 min-w-0 cursor-pointer">
+                              <div className="text-[#e9edef] truncate font-medium">{l.title || l.organizer}</div>
+                              {l.organizer && l.title && <div className="text-[10px] text-[#8696a0] truncate">🏫 {l.organizer}</div>}
+                              {dt && (
+                                <div className={`text-[10px] ${overdue ? 'text-red-400 font-semibold' : 'text-[#53bdeb]'}`}>
+                                  {c.key === 'gmeet' ? '📅' : (overdue ? '🔴' : '⏰')} {dt.replace('T', ' ')}
+                                </div>
+                              )}
+                            </div>
                             <button onClick={e => { e.stopPropagation(); removeFromDay(l.id, day.date) }}
                               title="Remove from board (mistake)"
                               className="opacity-0 group-hover:opacity-100 text-[#8696a0] hover:text-red-400 shrink-0">✕</button>
                           </div>
-                        ))}
+                        )})}
                       </div>
                     </div>
                   ))}
@@ -150,15 +174,31 @@ export default function DailyKanban({ start, end }: { start: string; end: string
       {loggerTarget && (
         <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4"
           onClick={() => { setLoggerTarget(null); load() }}>
-          <div className="bg-[#1f2c33] rounded-xl p-5 w-[560px] max-w-[95vw] border border-[#222d34]"
+          <div className="bg-[#1f2c33] rounded-xl p-5 w-[680px] max-w-[95vw] max-h-[90vh] overflow-y-auto border border-[#222d34]"
             onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-[#e9edef]">🗂️ {loggerTarget.lead.organizer || loggerTarget.lead.title}
-                <span className="text-[10px] text-[#8696a0] font-normal ml-2">· {loggerTarget.date}</span></h3>
+              <h3 className="text-sm font-bold text-[#e9edef]">
+                {loggerTarget.lead.title || loggerTarget.lead.organizer}
+                {loggerTarget.lead.organizer && loggerTarget.lead.title &&
+                  <span className="text-[11px] text-[#8696a0] font-normal ml-2">🏫 {loggerTarget.lead.organizer}</span>}
+                <span className="text-[10px] text-[#667781] font-normal ml-2">· {loggerTarget.date}</span></h3>
               <button onClick={() => { setLoggerTarget(null); load() }}
                 className="text-[#8696a0] hover:text-[#e9edef] text-xs">Close</button>
             </div>
+
             <InteractionLogger leadId={loggerTarget.lead.id} atDate={loggerTarget.date} onChanged={load} />
+
+            {/* Deal Info — same field as the legacy manual-list modal (leads.deal_info) */}
+            <div className="mt-3 pt-3 border-t border-[#222d34]">
+              <button onClick={toggleDeal}
+                className="text-xs font-semibold text-[#e9edef] hover:text-[#00a884]">
+                {showDeal ? '▼' : '▶'} 📝 Deal Info
+              </button>
+              {showDeal && (dealLead
+                ? <div className="mt-3"><DealInfoEditor lead={dealLead} /></div>
+                : <div className="mt-2 text-[11px] text-[#667781] italic">Loading…</div>)}
+            </div>
+
             <div className="mt-3 pt-3 border-t border-[#222d34] flex justify-end">
               <button onClick={() => removeFromDay(loggerTarget.lead.id, loggerTarget.date)}
                 className="text-[11px] text-red-400 hover:text-red-300">🗑️ Remove from board ({loggerTarget.date})</button>

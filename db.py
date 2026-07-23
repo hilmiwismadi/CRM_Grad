@@ -855,6 +855,28 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
             "id": lead, "title": r["event_title"], "organizer": r["event_organizer"],
         }
 
+    # Attach the lead's scheduled FU / GMeet datetimes (from its active states) to each card.
+    lead_ids = {lead for members in touched.values() for lead in members}
+    dt_map: dict = {}
+    if lead_ids:
+        ph = ",".join("?" for _ in lead_ids)
+        with get_conn() as conn:
+            for r in conn.execute(
+                f"""SELECT lead_id, fu_datetime, gmeet_datetime FROM lead_states
+                    WHERE is_active = 1 AND lead_id IN ({ph})
+                      AND (fu_datetime IS NOT NULL OR gmeet_datetime IS NOT NULL)""",
+                list(lead_ids),
+            ).fetchall():
+                slot = dt_map.setdefault(r["lead_id"], {"fu": None, "gmeet": None})
+                if r["fu_datetime"]:
+                    slot["fu"] = r["fu_datetime"]
+                if r["gmeet_datetime"]:
+                    slot["gmeet"] = r["gmeet_datetime"]
+        for members in touched.values():
+            for lead, info in members.items():
+                info["fu"] = dt_map.get(lead, {}).get("fu")
+                info["gmeet"] = dt_map.get(lead, {}).get("gmeet")
+
     show_days = set(touched.keys())
     if end_date >= today:                       # ongoing period -> fill in every day up to today
         d, last = _date.fromisoformat(start_date), _date.fromisoformat(min(end_date, today))
