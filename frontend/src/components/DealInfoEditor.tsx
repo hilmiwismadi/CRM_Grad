@@ -4,10 +4,23 @@ import { api } from '../api'
 import { DEAL_SECTIONS, parseDealInfo, serializeDealInfo, type DealInfoText } from '../dealInfo'
 
 // The 10-section Deal Info editor (shared by the sales-report modal and the Kanban modal).
-export default function DealInfoEditor({ lead, onSaved }: { lead: Lead; onSaved?: (updated: Lead) => void }) {
+// showLeadInfo renders the read-only Lead Info block (Organizer, Phone, … Instagram) on top.
+export default function DealInfoEditor({ lead, showLeadInfo = false, onSaved }: {
+  lead: Lead; showLeadInfo?: boolean; onSaved?: (updated: Lead) => void
+}) {
   const [text, setText] = useState<DealInfoText>(() => parseDealInfo(lead.deal_info))
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+
+  const infoRows: { label: string; value: string | null; ig?: boolean }[] = [
+    { label: 'Organizer', value: lead.event_organizer },
+    { label: 'Phone', value: lead.current_phone },
+    { label: 'Contact', value: lead.current_name },
+    { label: 'Location', value: lead.location },
+    { label: 'Timeline', value: lead.timeline_str },
+    { label: 'Stage', value: lead.pipeline_stage?.replace(/_/g, ' ') || null },
+    { label: 'Instagram', value: lead.ig_link, ig: true },
+  ]
 
   async function handleSave() {
     setSaving(true)
@@ -22,6 +35,25 @@ export default function DealInfoEditor({ lead, onSaved }: { lead: Lead; onSaved?
 
   return (
     <div>
+      {showLeadInfo && (
+        <div className="mb-3 bg-[#161f25] border border-[#222d34] rounded-lg p-3">
+          <div className="text-[11px] uppercase tracking-wide text-[#8696a0] font-semibold mb-2">Lead Info</div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+            {infoRows.map(row => (
+              <div key={row.label} className="flex gap-2">
+                <span className="text-[#8696a0] w-20 shrink-0">{row.label}</span>
+                {row.ig ? (
+                  row.value
+                    ? <a href={row.value} target="_blank" rel="noreferrer" className="text-[#53bdeb] hover:underline break-all">{row.value}</a>
+                    : <span className="text-[#667781]">—</span>
+                ) : (
+                  <span className="text-[#e9edef] break-words">{row.value || <span className="text-[#667781]">—</span>}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
         {DEAL_SECTIONS.map(s => (
           <div key={s.key} className={s.key === 'bottleneck' ? 'col-span-2' : ''}>

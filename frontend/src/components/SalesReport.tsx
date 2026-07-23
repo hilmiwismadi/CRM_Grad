@@ -206,7 +206,7 @@ function DealInfoModal({
 const leadTooltipCache = new Map<number | string, Partial<Lead>>()
 const pendingFetches = new Map<number | string, Promise<void>>()
 
-export default function SalesReportPage() {
+export default function SalesReportPage({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const [reports, setReports] = useState<SalesReport[]>([])
   const [summary, setSummary] = useState<SalesSummary | null>(null)
   const [leadsMap, setLeadsMap] = useState<Record<number, Partial<Lead>>>({})
@@ -378,10 +378,16 @@ export default function SalesReportPage() {
     <div className="flex-1 flex flex-col overflow-hidden bg-[#0b141a]">
       <div className="flex items-center justify-between px-6 py-4 border-b border-[#222d34]">
         <h1 className="text-xl font-bold text-[#e9edef]">📊 Sales Progress Report</h1>
-        <button onClick={openNewForm}
-          className="px-4 py-2 bg-[#00a884] text-white rounded-lg text-sm font-semibold hover:bg-[#06cf9c] transition-colors">
-          + New Report
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={onOpenHistory}
+            className="px-4 py-2 border border-[#222d34] text-[#8696a0] rounded-lg text-sm font-semibold hover:text-[#e9edef] hover:bg-[#2a3942] transition-colors">
+            🕓 Activity History
+          </button>
+          <button onClick={openNewForm}
+            className="px-4 py-2 bg-[#00a884] text-white rounded-lg text-sm font-semibold hover:bg-[#06cf9c] transition-colors">
+            + New Report
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6">

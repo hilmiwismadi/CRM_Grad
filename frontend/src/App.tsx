@@ -10,6 +10,7 @@ import LogsPage from './components/LogsPage'
 import LeadsTable from './components/LeadsTable'
 import TemplateManager from './components/TemplateManager'
 import SalesReportPage from './components/SalesReport'
+import ActivityHistory from './components/ActivityHistory'
 import { api, getToken } from './api'
 import type { Lead, Chat, Template, ContactNode, User } from './types'
 
@@ -19,6 +20,7 @@ const PAGE_ROUTES: Record<string, string> = {
   '/table': 'table',
   '/templates': 'templates',
   '/salesreport': 'sales',
+  '/salesreport/history': 'history',
 }
 
 function getPageFromPath(): string {
@@ -32,6 +34,7 @@ function navigateTo(page: string) {
     table: '/table',
     templates: '/templates',
     sales: '/salesreport',
+    history: '/salesreport/history',
   }
   const url = routeMap[page] || '/'
   window.history.pushState({ page }, '', url)
@@ -325,7 +328,13 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
 
         {currentPage === 'sales' && (
           <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
-            <SalesReportPage />
+            <SalesReportPage onOpenHistory={() => { setCurrentPage('history'); navigateTo('history') }} />
+          </div>
+        )}
+
+        {currentPage === 'history' && (
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
+            <ActivityHistory onBack={() => { setCurrentPage('sales'); navigateTo('sales') }} />
           </div>
         )}
       </div>

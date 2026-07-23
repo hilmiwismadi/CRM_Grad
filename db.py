@@ -853,6 +853,7 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
         placement[(day, lead)] = running_col.get(lead, "approached")
         touched.setdefault(day, {})[lead] = {
             "id": lead, "title": r["event_title"], "organizer": r["event_organizer"],
+            "last_tag": r["tag"],   # most recent tag input that day (for hover tooltip)
         }
 
     # Attach the lead's scheduled FU / GMeet datetimes (from its active states) to each card.

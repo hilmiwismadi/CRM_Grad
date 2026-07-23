@@ -3,6 +3,10 @@ import { api } from '../api'
 import type { DailyKanbanResponse, DailyKanbanLead, Lead } from '../types'
 import InteractionLogger from './InteractionLogger'
 import DealInfoEditor from './DealInfoEditor'
+import { TAG_LABEL } from '../sopTags'
+
+const tagLabel = (t?: string | null) =>
+  t ? (TAG_LABEL[t] || ({ ghosted: 'Ghosted', deal: 'Deal' } as Record<string, string>)[t] || t) : '—'
 
 // Daily kanban columns (weekly buckets + Approached). Drag a card into a column
 // to log an interaction; click a card to open the interaction logger.
@@ -140,7 +144,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                           return (
                           <div key={l.id} draggable
                             onDragStart={e => e.dataTransfer.setData('leadId', String(l.id))}
-                            title="Click to log · drag to reclassify"
+                            title={`Last input: ${tagLabel(l.last_tag)}  ·  Click to log · drag to reclassify`}
                             className="group flex items-start gap-1 text-[11px] bg-[#202c33] rounded px-2 py-1 border border-transparent hover:border-[#00a884]">
                             <div onClick={() => openLogger(l, day.date)}
                               className="flex-1 min-w-0 cursor-pointer">
@@ -195,7 +199,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                 {showDeal ? '▼' : '▶'} 📝 Deal Info
               </button>
               {showDeal && (dealLead
-                ? <div className="mt-3"><DealInfoEditor lead={dealLead} /></div>
+                ? <div className="mt-3"><DealInfoEditor lead={dealLead} showLeadInfo /></div>
                 : <div className="mt-2 text-[11px] text-[#667781] italic">Loading…</div>)}
             </div>
 

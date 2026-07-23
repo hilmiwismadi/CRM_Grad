@@ -1,4 +1,4 @@
-import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User, LeadState, DailyKanbanResponse } from './types';
+import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User, LeadState, DailyKanbanResponse, ActivityRow } from './types';
 
 const BASE = '/api';
 
@@ -83,6 +83,15 @@ export const api = {
     post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column, at_date: atDate }),
   removeLeadFromDay: (leadId: number, date: string) =>
     post<{ ok: boolean; removed: number }>(`/leads/${leadId}/remove-from-day`, { date }),
+
+  getActivity: (params?: { date?: string; lead_id?: number; user_id?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.date) q.set('date', params.date)
+    if (params?.lead_id) q.set('lead_id', String(params.lead_id))
+    if (params?.user_id) q.set('user_id', String(params.user_id))
+    const s = q.toString()
+    return get<ActivityRow[]>(`/activity${s ? `?${s}` : ''}`)
+  },
 
   listLeads: (tab?: string, search?: string, page?: number, perPage?: number) =>
     get<LeadsResponse>(`/leads?tab=${tab || 'all'}&search=${encodeURIComponent(search || '')}&page=${page || 1}&per_page=${perPage || 25}`),

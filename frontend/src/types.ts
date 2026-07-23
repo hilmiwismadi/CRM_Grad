@@ -109,7 +109,20 @@ export interface Conversation {
 
 export interface DailyKanbanLead {
   id: number; title: string; organizer: string;
-  fu?: string | null; gmeet?: string | null;
+  fu?: string | null; gmeet?: string | null; last_tag?: string | null;
+}
+
+export interface ActivityRow {
+  id: number;
+  lead_id: number;
+  action: string;
+  tag: string | null;
+  detail: string | null;
+  user_id: number | null;
+  user_name: string | null;
+  event_title: string | null;
+  event_organizer: string | null;
+  created_at: string;
 }
 export interface DailyKanbanDay {
   date: string;
