@@ -16,6 +16,57 @@ const STAGE_MAP: Record<string, string> = {
   follow_up: 'FOLLOW_UP', gmeet: 'MEETING_SETUP', next_year: 'NEXT_YEAR', ghosted: 'GHOSTED', deal: 'DEAL',
 }
 
+// Legacy fallback: read-only view of a period's original manual lists (report_data),
+// kept so historical periods entered before the Kanban still show their content.
+function parseReportData(data: string): Record<string, (string | number)[]> {
+  try {
+    const parsed = JSON.parse(data)
+    const out: Record<string, (string | number)[]> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      out[k] = Array.isArray(v) ? v.filter(x => x !== null && x !== undefined && x !== '') : []
+    }
+    return out
+  } catch { return {} }
+}
+
+function LegacyManualLists({ reportData }: { reportData: string }) {
+  const [open, setOpen] = useState(false)
+  const data = parseReportData(reportData)
+  const total = Object.values(data).reduce((n, arr) => n + arr.length, 0)
+  if (total === 0) return null
+  return (
+    <div className="mt-4 pt-3 border-t border-[#222d34]">
+      <button onClick={() => setOpen(!open)}
+        className="text-xs font-semibold text-[#8696a0] uppercase tracking-wide hover:text-[#e9edef]">
+        {open ? '▼' : '▶'} 📇 Manual Lists (legacy · read-only · {total})
+      </button>
+      {open && (
+        <div className="grid grid-cols-5 gap-4 mt-3">
+          {CATEGORIES.map(cat => {
+            const items = data[cat.key] || []
+            return (
+              <div key={cat.key}>
+                <div className={`text-[11px] font-semibold mb-2 px-2 py-0.5 rounded-full inline-block border ${cat.color}`}>
+                  {cat.icon} {cat.label} ({items.length})
+                </div>
+                {items.length === 0 && <div className="text-[11px] text-[#667781] italic px-1">—</div>}
+                <ol className="list-none space-y-0.5">
+                  {items.map((item, i) => (
+                    <li key={i} className="text-[11px] text-[#d1d7db] px-1 py-0.5 flex gap-1.5">
+                      <span className="text-[#667781] shrink-0">{i + 1}.</span>
+                      <span className="truncate">{String(item)}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function SalesReportPage({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const [reports, setReports] = useState<SalesReport[]>([])
   const [summary, setSummary] = useState<SalesSummary | null>(null)
@@ -140,6 +191,7 @@ export default function SalesReportPage({ onOpenHistory }: { onOpenHistory?: () 
             </div>
             <div className="p-5">
               <DailyKanban start={report.period_start} end={report.period_end} />
+              <LegacyManualLists reportData={report.report_data} />
             </div>
           </div>
         ))}
