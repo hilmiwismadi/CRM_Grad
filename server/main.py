@@ -20,7 +20,7 @@ from sync_service import sync_scraper_to_crm
 from db import DB_PATH, report_category_stats, count_total_leads, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
 from db import count_users, get_user_by_username, get_user_by_id, list_users, create_user, update_user
 from db import add_lead_state, list_lead_states, get_lead_state, update_lead_state, remove_lead_state, list_lead_activity
-from db import daily_kanban, classify_terminal
+from db import daily_kanban, classify_terminal, remove_lead_from_day
 import auth
 import constants
 
@@ -112,6 +112,9 @@ class StateUpdate(BaseModel):
 class ClassifyPayload(BaseModel):
     column: str
     at_date: Optional[str] = None
+
+class RemoveFromDayPayload(BaseModel):
+    date: str
 
 # ── Auth helpers ─────────────────────────────────────────────
 
@@ -347,6 +350,12 @@ def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(curr
         stage = classify_terminal(lead_id, column, user_id=user["id"], at_date=data.at_date)
         return {"ok": True, "stage": stage}
     raise HTTPException(400, "Unknown column")
+
+@app.post("/api/leads/{lead_id}/remove-from-day")
+def remove_from_day(lead_id: int, data: RemoveFromDayPayload, _: dict = Depends(current_user)):
+    """Remove a mistakenly-added lead from a day's kanban board."""
+    removed = remove_lead_from_day(lead_id, data.date)
+    return {"ok": True, "removed": removed}
 
 # ═══════════════════════════════════════════════════════════
 # REST Endpoints

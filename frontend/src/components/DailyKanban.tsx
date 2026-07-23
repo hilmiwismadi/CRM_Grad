@@ -46,6 +46,12 @@ export default function DailyKanban({ start, end }: { start: string; end: string
     try { await api.classifyLead(leadId, column, date) } finally { load() }
   }
 
+  // Remove a mistakenly-added lead from a day's board (undoes that day's entries).
+  async function removeFromDay(leadId: number, date: string) {
+    if (!window.confirm(`Remove this lead from the board for ${date}?`)) return
+    try { await api.removeLeadFromDay(leadId, date) } finally { setLoggerTarget(null); load() }
+  }
+
   // Add a lead into a specific day's kanban (defaults to Approached; drag/log to move it).
   async function addLead(leadId: number) {
     if (addDate) await api.classifyLead(leadId, 'approached', addDate)
@@ -118,10 +124,13 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                         {(day.columns[c.key] || []).map(l => (
                           <div key={l.id} draggable
                             onDragStart={e => e.dataTransfer.setData('leadId', String(l.id))}
-                            onClick={() => setLoggerTarget({ lead: l, date: day.date })}
                             title="Click to log · drag to reclassify"
-                            className="text-[11px] text-[#d1d7db] bg-[#202c33] rounded px-2 py-1 cursor-pointer hover:bg-[#2a3942] border border-transparent hover:border-[#00a884] truncate">
-                            {l.organizer || l.title}
+                            className="group flex items-center gap-1 text-[11px] text-[#d1d7db] bg-[#202c33] rounded px-2 py-1 border border-transparent hover:border-[#00a884]">
+                            <span onClick={() => setLoggerTarget({ lead: l, date: day.date })}
+                              className="flex-1 truncate cursor-pointer">{l.organizer || l.title}</span>
+                            <button onClick={e => { e.stopPropagation(); removeFromDay(l.id, day.date) }}
+                              title="Remove from board (mistake)"
+                              className="opacity-0 group-hover:opacity-100 text-[#8696a0] hover:text-red-400 shrink-0">✕</button>
                           </div>
                         ))}
                       </div>
@@ -150,6 +159,10 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                 className="text-[#8696a0] hover:text-[#e9edef] text-xs">Close</button>
             </div>
             <InteractionLogger leadId={loggerTarget.lead.id} atDate={loggerTarget.date} onChanged={load} />
+            <div className="mt-3 pt-3 border-t border-[#222d34] flex justify-end">
+              <button onClick={() => removeFromDay(loggerTarget.lead.id, loggerTarget.date)}
+                className="text-[11px] text-red-400 hover:text-red-300">🗑️ Remove from board ({loggerTarget.date})</button>
+            </div>
           </div>
         </div>
       )}

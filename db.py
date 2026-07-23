@@ -870,6 +870,21 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
     return out
 
 
+def remove_lead_from_day(lead_id: int, day: str) -> int:
+    """Remove a lead from a day's kanban (mistake / wrong lead). Undoes everything
+    logged for that lead ON that date: deletes the day's activity rows and deactivates
+    any states created that date. Other days' history is untouched."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM lead_activity WHERE lead_id = ? AND date(created_at) = ?", (lead_id, day)
+        )
+        conn.execute(
+            "UPDATE lead_states SET is_active = 0 WHERE lead_id = ? AND date(created_at) = ? AND is_active = 1",
+            (lead_id, day),
+        )
+    return cur.rowcount
+
+
 def classify_terminal(lead_id: int, column: str, user_id: Optional[int] = None,
                       at_date: Optional[str] = None) -> Optional[str]:
     """Drag to a terminal column (ghosted/deal): set the pipeline stage + log activity."""

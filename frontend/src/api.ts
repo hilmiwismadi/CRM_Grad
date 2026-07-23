@@ -81,6 +81,8 @@ export const api = {
     get<DailyKanbanResponse>(`/sales-reports/daily?start=${start}&end=${end}`),
   classifyLead: (leadId: number, column: string, atDate?: string) =>
     post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column, at_date: atDate }),
+  removeLeadFromDay: (leadId: number, date: string) =>
+    post<{ ok: boolean; removed: number }>(`/leads/${leadId}/remove-from-day`, { date }),
 
   listLeads: (tab?: string, search?: string, page?: number, perPage?: number) =>
     get<LeadsResponse>(`/leads?tab=${tab || 'all'}&search=${encodeURIComponent(search || '')}&page=${page || 1}&per_page=${perPage || 25}`),
