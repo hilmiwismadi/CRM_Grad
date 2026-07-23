@@ -43,7 +43,12 @@ export default function DailyKanban({ start, end }: { start: string; end: string
   const [addDate, setAddDate] = useState<string | null>(null)
   const [showDeal, setShowDeal] = useState(false)
   const [dealLead, setDealLead] = useState<Lead | null>(null)
-  const [tip, setTip] = useState<{ tag: string; x: number; y: number } | null>(null)
+  const [tip, setTip] = useState<{ tags: string[]; x: number; y: number } | null>(null)
+
+  // Tags to show in the hover tooltip: the lead's active-state tags (latest first),
+  // falling back to its last activity tag (e.g. historical/backfilled leads).
+  const tipTags = (l: DailyKanbanLead) =>
+    (l.tags && l.tags.length ? l.tags : (l.last_tag ? [l.last_tag] : []))
 
   const today = new Date().toLocaleDateString('en-CA')  // YYYY-MM-DD (local)
   const includesToday = start <= today && today <= end
@@ -126,7 +131,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                 <ol className="list-none space-y-0.5">
                   {items.map((l, i) => (
                     <li key={l.id} onClick={() => openLogger(l, logDate)}
-                      onMouseEnter={e => l.last_tag && setTip({ tag: l.last_tag, x: e.clientX, y: e.clientY })}
+                      onMouseEnter={e => { const t = tipTags(l); t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
                       onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
                       onMouseLeave={() => setTip(null)}
                       className="text-[11px] text-[#d1d7db] px-1 py-0.5 hover:bg-[#2a3942] rounded cursor-pointer flex gap-1.5">
@@ -211,7 +216,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                           return (
                           <div key={l.id} draggable
                             onDragStart={e => e.dataTransfer.setData('leadId', String(l.id))}
-                            onMouseEnter={e => l.last_tag && setTip({ tag: l.last_tag, x: e.clientX, y: e.clientY })}
+                            onMouseEnter={e => { const t = tipTags(l); t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
                             onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
                             onMouseLeave={() => setTip(null)}
                             className="group flex items-start gap-1 text-[11px] bg-[#202c33] rounded px-2 py-1 border border-transparent hover:border-[#00a884]">
@@ -280,13 +285,17 @@ export default function DailyKanban({ start, end }: { start: string; end: string
         </div>
       )}
 
-      {/* aesthetic hover tooltip — last input tag, colored by tag */}
-      {tip && (
+      {/* aesthetic hover tooltip — all active tags, latest on top ("Last:"), colored per tag */}
+      {tip && tip.tags.length > 0 && (
         <div className="fixed z-[80] pointer-events-none" style={{ left: tip.x + 14, top: tip.y + 14 }}>
-          <div className={`flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border shadow-xl ${tipFor(tip.tag).cls}`}>
-            <span>{tipFor(tip.tag).icon}</span>
-            <span className="opacity-60">Last:</span>
-            <span>{tagLabel(tip.tag)}</span>
+          <div className="bg-[#1f2c33] border border-[#3e4a52] rounded-lg p-1.5 shadow-2xl space-y-1 min-w-[130px]">
+            {tip.tags.map((t, i) => (
+              <div key={t} className={`flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md border ${tipFor(t).cls}`}>
+                <span>{tipFor(t).icon}</span>
+                {i === 0 && <span className="opacity-60">Last:</span>}
+                <span>{tagLabel(t)}</span>
+              </div>
+            ))}
           </div>
         </div>
       )}

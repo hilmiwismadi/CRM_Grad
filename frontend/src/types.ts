@@ -110,6 +110,7 @@ export interface Conversation {
 export interface DailyKanbanLead {
   id: number; title: string; organizer: string;
   fu?: string | null; gmeet?: string | null; last_tag?: string | null;
+  tags?: string[];   // lead's active-state tags, latest first (for hover tooltip)
 }
 
 export interface ActivityRow {

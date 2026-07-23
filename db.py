@@ -772,6 +772,16 @@ def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
         # Always log the interaction event (drives the daily kanban placement).
         _insert_activity(conn, lead_id, "add_state", lead_state_id=state_id, condition=condition,
                          tag=tag, contact_node_id=contact_node_id, user_id=user_id, detail=note, created_at=ts)
+        # Logging any reply implies the lead has responded -> auto-drop the 'No Reply' tag.
+        if condition in ("reply_standard", "reply_prev_year") and tag != "no_reply":
+            nr = conn.execute(
+                "SELECT id FROM lead_states WHERE lead_id = ? AND tag = 'no_reply' AND is_active = 1",
+                (lead_id,),
+            ).fetchone()
+            if nr:
+                conn.execute("UPDATE lead_states SET is_active = 0, updated_at = ? WHERE id = ?", (now, nr["id"]))
+                _insert_activity(conn, lead_id, "remove_state", lead_state_id=nr["id"], tag="no_reply",
+                                 user_id=user_id, detail="auto: reply logged", created_at=ts)
         if advance_stage:
             conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?",
                          (advance_stage, now, lead_id))
@@ -838,7 +848,8 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
             """SELECT date(a.created_at) AS day, a.lead_id, a.tag,
                       l.event_title, l.event_organizer
                FROM lead_activity a JOIN leads l ON l.id = a.lead_id
-               WHERE a.tag IS NOT NULL AND date(a.created_at) BETWEEN ? AND ?
+               WHERE a.tag IS NOT NULL AND a.action IN ('add_state', 'classify')
+                 AND date(a.created_at) BETWEEN ? AND ?
                ORDER BY a.created_at ASC, a.id ASC""",
             (start_date, end_date),
         ).fetchall()
@@ -856,27 +867,30 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
             "last_tag": r["tag"],   # most recent tag input that day (for hover tooltip)
         }
 
-    # Attach the lead's scheduled FU / GMeet datetimes (from its active states) to each card.
+    # Attach each lead's active-state tags (latest first) + scheduled FU/GMeet datetimes.
     lead_ids = {lead for members in touched.values() for lead in members}
     dt_map: dict = {}
+    state_tags: dict = {}   # lead_id -> [tags, latest first]
     if lead_ids:
         ph = ",".join("?" for _ in lead_ids)
         with get_conn() as conn:
             for r in conn.execute(
-                f"""SELECT lead_id, fu_datetime, gmeet_datetime FROM lead_states
+                f"""SELECT lead_id, tag, fu_datetime, gmeet_datetime FROM lead_states
                     WHERE is_active = 1 AND lead_id IN ({ph})
-                      AND (fu_datetime IS NOT NULL OR gmeet_datetime IS NOT NULL)""",
+                    ORDER BY created_at DESC, id DESC""",
                 list(lead_ids),
             ).fetchall():
+                state_tags.setdefault(r["lead_id"], []).append(r["tag"])
                 slot = dt_map.setdefault(r["lead_id"], {"fu": None, "gmeet": None})
-                if r["fu_datetime"]:
+                if r["fu_datetime"] and not slot["fu"]:
                     slot["fu"] = r["fu_datetime"]
-                if r["gmeet_datetime"]:
+                if r["gmeet_datetime"] and not slot["gmeet"]:
                     slot["gmeet"] = r["gmeet_datetime"]
         for members in touched.values():
             for lead, info in members.items():
                 info["fu"] = dt_map.get(lead, {}).get("fu")
                 info["gmeet"] = dt_map.get(lead, {}).get("gmeet")
+                info["tags"] = state_tags.get(lead, [])
 
     show_days = set(touched.keys())
     if end_date >= today:                       # ongoing period -> fill in every day up to today
