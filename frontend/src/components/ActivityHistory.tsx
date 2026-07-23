@@ -9,6 +9,8 @@ const tagLabel = (t?: string | null) =>
 function describe(a: ActivityRow): { icon: string; text: string } {
   const tl = tagLabel(a.tag)
   switch (a.action) {
+    case 'add_to_board': return { icon: '🟢', text: `Added lead to board (${a.detail || ''})` }
+    case 'move': return { icon: '🔀', text: `Moved to ${a.detail || tl}` }
     case 'add_state': return { icon: '➕', text: `Added: ${tl}` }
     case 'remove_state': return { icon: '➖', text: `Removed: ${tl}` }
     case 'stage_advance': return { icon: '⬆️', text: `Stage → ${(a.detail || '').replace(/_/g, ' ')}` }

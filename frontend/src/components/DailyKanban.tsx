@@ -94,9 +94,9 @@ export default function DailyKanban({ start, end }: { start: string; end: string
     try { await api.removeLeadFromDay(leadId, date) } finally { setLoggerTarget(null); load() }
   }
 
-  // Add a lead into a specific day's kanban (defaults to Approached; drag/log to move it).
-  async function addLead(leadId: number) {
-    if (addDate) await api.classifyLead(leadId, 'approached', addDate)
+  // Add a lead onto a specific day's board (Approached), logged with its source.
+  async function addLead(leadId: number, source: 'database' | 'manual') {
+    if (addDate) await api.addToBoard(leadId, addDate, source)
     setAddDate(null); load()
   }
 
@@ -304,7 +304,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
 }
 
 // Add a lead to a day's kanban: pick an existing lead (searchable) or create one manually.
-function AddLeadModal({ date, onClose, onAdd }: { date: string; onClose: () => void; onAdd: (leadId: number) => void }) {
+function AddLeadModal({ date, onClose, onAdd }: { date: string; onClose: () => void; onAdd: (leadId: number, source: 'database' | 'manual') => void }) {
   const [mode, setMode] = useState<'db' | 'manual'>('db')
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<Lead[]>([])
@@ -325,7 +325,7 @@ function AddLeadModal({ date, onClose, onAdd }: { date: string; onClose: () => v
     setBusy(true)
     try {
       const lead = await api.createLead({ event_title: manualName.trim() })
-      onAdd(lead.id)
+      onAdd(lead.id, 'manual')
     } finally { setBusy(false) }
   }
 
@@ -356,7 +356,7 @@ function AddLeadModal({ date, onClose, onAdd }: { date: string; onClose: () => v
               className="w-full mb-2 px-3 py-2 rounded-lg bg-[#202c33] text-[#e9edef] text-sm outline-none" />
             <div className="overflow-y-auto flex-1 space-y-1">
               {results.map(l => (
-                <button key={l.id} onClick={() => onAdd(l.id)}
+                <button key={l.id} onClick={() => onAdd(l.id, 'database')}
                   className="w-full text-left px-3 py-2 rounded-lg bg-[#0b141a] hover:bg-[#202c33] border border-[#222d34] hover:border-[#00a884] text-sm text-[#d1d7db]">
                   <div className="font-medium">{l.event_title}</div>
                   <div className="text-[11px] text-[#8696a0]">{l.event_organizer || '—'} · {l.current_phone || 'no phone'} · {l.pipeline_stage?.replace(/_/g, ' ')}</div>

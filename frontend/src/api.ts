@@ -81,6 +81,8 @@ export const api = {
     get<DailyKanbanResponse>(`/sales-reports/daily?start=${start}&end=${end}`),
   classifyLead: (leadId: number, column: string, atDate?: string) =>
     post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column, at_date: atDate }),
+  addToBoard: (leadId: number, date: string, source: 'database' | 'manual') =>
+    post<{ ok: boolean }>(`/leads/${leadId}/add-to-board`, { date, source }),
   removeLeadFromDay: (leadId: number, date: string) =>
     post<{ ok: boolean; removed: number }>(`/leads/${leadId}/remove-from-day`, { date }),
 

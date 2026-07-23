@@ -739,12 +739,15 @@ def _insert_activity(conn, lead_id: int, action: str, *, lead_state_id=None,
 def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
                    contact_node_id=None, fu_datetime=None, gmeet_datetime=None,
                    note=None, advance_stage: Optional[str] = None,
-                   at_date: Optional[str] = None) -> dict:
+                   at_date: Optional[str] = None,
+                   log_action: str = "add_state", log_detail: Optional[str] = None) -> dict:
     """Add/refresh a state on a lead + write the activity row (+ optional monotonic
     stage advance), in one transaction. Each tag exists at most ONCE per lead (active).
     `at_date` (YYYY-MM-DD) back-dates the activity to a specific day (for weekly recap)."""
     now = datetime.now().isoformat()
-    ts = f"{at_date} 12:00:00" if at_date else now
+    _today = datetime.now().strftime("%Y-%m-%d")
+    # Real timestamp for today / real-time logs; noon only for genuine past back-dating (recap).
+    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else now
     with get_conn() as conn:
         existing = conn.execute(
             "SELECT * FROM lead_states WHERE lead_id = ? AND tag = ? AND is_active = 1 LIMIT 1",
@@ -770,8 +773,9 @@ def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
             )
             state_id = cur.lastrowid
         # Always log the interaction event (drives the daily kanban placement).
-        _insert_activity(conn, lead_id, "add_state", lead_state_id=state_id, condition=condition,
-                         tag=tag, contact_node_id=contact_node_id, user_id=user_id, detail=note, created_at=ts)
+        _insert_activity(conn, lead_id, log_action, lead_state_id=state_id, condition=condition,
+                         tag=tag, contact_node_id=contact_node_id, user_id=user_id,
+                         detail=log_detail if log_detail is not None else note, created_at=ts)
         # Logging any reply implies the lead has responded -> auto-drop the 'No Reply' tag.
         if condition in ("reply_standard", "reply_prev_year") and tag != "no_reply":
             nr = conn.execute(
@@ -848,7 +852,7 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
             """SELECT date(a.created_at) AS day, a.lead_id, a.tag,
                       l.event_title, l.event_organizer
                FROM lead_activity a JOIN leads l ON l.id = a.lead_id
-               WHERE a.tag IS NOT NULL AND a.action IN ('add_state', 'classify')
+               WHERE a.tag IS NOT NULL AND a.action IN ('add_state', 'classify', 'move', 'add_to_board')
                  AND date(a.created_at) BETWEEN ? AND ?
                ORDER BY a.created_at ASC, a.id ASC""",
             (start_date, end_date),
@@ -934,16 +938,19 @@ def remove_lead_from_day(lead_id: int, day: str) -> int:
 
 
 def classify_terminal(lead_id: int, column: str, user_id: Optional[int] = None,
-                      at_date: Optional[str] = None) -> Optional[str]:
+                      at_date: Optional[str] = None, log_action: str = "classify",
+                      log_detail: Optional[str] = None) -> Optional[str]:
     """Drag to a terminal column (ghosted/deal): set the pipeline stage + log activity."""
     stage = constants.COLUMN_STAGE.get(column)
     if not stage:
         return None
     now = datetime.now().isoformat()
-    ts = f"{at_date} 12:00:00" if at_date else now
+    _today = datetime.now().strftime("%Y-%m-%d")
+    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else now
     with get_conn() as conn:
         conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?", (stage, now, lead_id))
-        _insert_activity(conn, lead_id, "classify", tag=column, user_id=user_id, detail=stage, created_at=ts)
+        _insert_activity(conn, lead_id, log_action, tag=column, user_id=user_id,
+                         detail=log_detail if log_detail is not None else stage, created_at=ts)
     return stage
 
 

@@ -116,6 +116,10 @@ class ClassifyPayload(BaseModel):
 class RemoveFromDayPayload(BaseModel):
     date: str
 
+class AddToBoardPayload(BaseModel):
+    date: str
+    source: Optional[str] = None   # 'manual' | 'database'
+
 # ── Auth helpers ─────────────────────────────────────────────
 
 def _public_user(u: dict) -> dict:
@@ -336,21 +340,35 @@ def get_daily_kanban(start: str, end: str, _: dict = Depends(current_user)):
 
 @app.post("/api/leads/{lead_id}/classify")
 def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(current_user)):
-    """Drag-drop a lead into a column: append a logged interaction (Q3)."""
+    """Drag-drop a lead into a column: logged as a 'move' to that column."""
     lead = get_lead(lead_id)
     if not lead:
         raise HTTPException(404, "Lead not found")
     column = data.column
+    label = constants.DAILY_COLUMN_LABELS.get(column, column)
     if column in constants.COLUMN_TAG:
         tag = constants.COLUMN_TAG[column]
         cond = constants.SOP_TAGS[tag]["condition"]
         advance = constants.compute_stage_advance(lead.get("pipeline_stage"), tag)
-        state = add_lead_state(lead_id, cond, tag, user_id=user["id"], advance_stage=advance, at_date=data.at_date)
+        state = add_lead_state(lead_id, cond, tag, user_id=user["id"], advance_stage=advance,
+                               at_date=data.at_date, log_action="move", log_detail=label)
         return {"ok": True, "state": state, "advanced_stage": advance}
     elif column in constants.COLUMN_STAGE and column in ("ghosted", "deal"):
-        stage = classify_terminal(lead_id, column, user_id=user["id"], at_date=data.at_date)
+        stage = classify_terminal(lead_id, column, user_id=user["id"], at_date=data.at_date,
+                                  log_action="move", log_detail=label)
         return {"ok": True, "stage": stage}
     raise HTTPException(400, "Unknown column")
+
+@app.post("/api/leads/{lead_id}/add-to-board")
+def add_to_board(lead_id: int, data: AddToBoardPayload, user: dict = Depends(current_user)):
+    """Add a lead onto the Kanban (Approached) — logged distinctly with its source."""
+    lead = get_lead(lead_id)
+    if not lead:
+        raise HTTPException(404, "Lead not found")
+    src = "manual input" if data.source == "manual" else "from database"
+    state = add_lead_state(lead_id, "new_lead", "no_reply", user_id=user["id"],
+                           at_date=data.date, log_action="add_to_board", log_detail=src)
+    return {"ok": True, "state": state}
 
 @app.post("/api/leads/{lead_id}/remove-from-day")
 def remove_from_day(lead_id: int, data: RemoveFromDayPayload, _: dict = Depends(current_user)):
