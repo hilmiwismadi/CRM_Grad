@@ -57,7 +57,7 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
   const [waCount, setWaCount] = useState(0)
   const [totalLeads, setTotalLeads] = useState(0)
   const [loading, setLoading] = useState(true)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState<string>(getPageFromPath)
   const [tableLeads, setTableLeads] = useState<Lead[]>([])
