@@ -353,7 +353,7 @@ def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(curr
         state = add_lead_state(lead_id, cond, tag, user_id=user["id"], advance_stage=advance,
                                at_date=data.at_date, log_action="move", log_detail=label)
         return {"ok": True, "state": state, "advanced_stage": advance}
-    elif column in constants.COLUMN_STAGE and column in ("ghosted", "deal"):
+    elif column in constants.TERMINAL_COLUMNS:
         stage = classify_terminal(lead_id, column, user_id=user["id"], at_date=data.at_date,
                                   log_action="move", log_detail=label)
         return {"ok": True, "stage": stage}

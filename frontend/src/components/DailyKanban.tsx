@@ -6,7 +6,7 @@ import DealInfoEditor from './DealInfoEditor'
 import { TAG_LABEL } from '../sopTags'
 
 const tagLabel = (t?: string | null) =>
-  t ? (TAG_LABEL[t] || ({ ghosted: 'Ghosted', deal: 'Deal' } as Record<string, string>)[t] || t) : '—'
+  t ? (TAG_LABEL[t] || ({ ghosted: 'Ghosted', deal: 'Deal', rejected: 'Rejected' } as Record<string, string>)[t] || t) : '—'
 
 // Per-tag icon + color for the aesthetic hover tooltip.
 const TAG_META: Record<string, { icon: string; cls: string }> = {
@@ -21,6 +21,7 @@ const TAG_META: Record<string, { icon: string; cls: string }> = {
   event_not_prepared: { icon: '🗓️', cls: 'bg-gray-500/25 text-gray-200 border-gray-400/50' },
   ghosted:            { icon: '⚫', cls: 'bg-red-500/25 text-red-200 border-red-400/50' },
   deal:               { icon: '🏆', cls: 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50' },
+  rejected:           { icon: '🚫', cls: 'bg-rose-500/25 text-rose-200 border-rose-400/50' },
 }
 const tipFor = (t?: string | null) =>
   (t && TAG_META[t]) || { icon: '🗂️', cls: 'bg-[#2a3942] text-[#e9edef] border-[#3e4a52]' }
@@ -34,7 +35,11 @@ const COLS = [
   { key: 'next_year',  label: 'Next Year',  icon: '⚪', color: 'bg-gray-500/20 text-gray-300 border-gray-500/30' },
   { key: 'ghosted',    label: 'Ghosted',    icon: '⚫', color: 'bg-red-500/20 text-red-300 border-red-500/30' },
   { key: 'deal',       label: 'Deal',       icon: '✅', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' },
+  { key: 'rejected',   label: 'Rejected',   icon: '🚫', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' },
 ]
+// Deal + Rejected share the last grid column (stacked rows); the rest get their own column.
+const ROW_COLS = COLS.filter(c => c.key !== 'deal' && c.key !== 'rejected')
+const STACK_COLS = COLS.filter(c => c.key === 'deal' || c.key === 'rejected')
 
 export default function DailyKanban({ start, end }: { start: string; end: string }) {
   const [data, setData] = useState<DailyKanbanResponse | null>(null)
@@ -100,12 +105,39 @@ export default function DailyKanban({ start, end }: { start: string; end: string
 
   if (!data) return null
 
+  // One column of the weekly summary (reused so Deal/Rejected can stack in one grid cell)
+  const weekCell = (c: typeof COLS[number]) => {
+    const items = data.week.columns[c.key] || []
+    return (
+      <div key={c.key}>
+        <div className={`text-[11px] font-semibold mb-2 px-2 py-0.5 rounded-full inline-block border ${c.color}`}>
+          {c.icon} {c.label} ({items.length})
+        </div>
+        {items.length === 0 && <div className="text-[11px] text-[#667781] italic px-1">—</div>}
+        <ol className="list-none space-y-0.5">
+          {items.map((l, i) => (
+            <li key={l.id} onClick={() => openLogger(l, logDate)}
+              onMouseEnter={e => { const t = tipTags(l); t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
+              onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
+              onMouseLeave={() => setTip(null)}
+              className="text-[11px] text-[#d1d7db] px-1 py-0.5 hover:bg-[#2a3942] rounded cursor-pointer flex gap-1.5">
+              <span className="text-[#667781] shrink-0">{i + 1}.</span>
+              <span className="truncate hover:text-[#00a884]">
+                {l.title || l.organizer}{l.organizer && l.title ? ` · ${l.organizer}` : ''}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-2">
       {/* Weekly summary — AUTO from the Kanban activity, read-only (updates only when the daily kanban changes) */}
       <div className="border-b border-[#222d34] pb-4 mb-1">
         <div className="text-xs font-semibold text-[#8696a0] uppercase tracking-wide mb-2">📊 This Week (auto)</div>
-        <div className="grid grid-cols-7 gap-2 mb-3">
+        <div className="grid grid-cols-8 gap-2 mb-3">
           <div className="bg-[#2a3942] rounded-lg p-2 border border-[#3e4a52]">
             <div className="text-[10px] text-[#8696a0] uppercase tracking-wide">Total Leads</div>
             <div className="text-lg font-bold text-[#e9edef] mt-0.5">{data.week.total}</div>
@@ -118,31 +150,9 @@ export default function DailyKanban({ start, end }: { start: string; end: string
           ))}
         </div>
         <div className="grid grid-cols-6 gap-3">
-          {COLS.map(c => {
-            const items = data.week.columns[c.key] || []
-            return (
-              <div key={c.key}>
-                <div className={`text-[11px] font-semibold mb-2 px-2 py-0.5 rounded-full inline-block border ${c.color}`}>
-                  {c.icon} {c.label} ({items.length})
-                </div>
-                {items.length === 0 && <div className="text-[11px] text-[#667781] italic px-1">—</div>}
-                <ol className="list-none space-y-0.5">
-                  {items.map((l, i) => (
-                    <li key={l.id} onClick={() => openLogger(l, logDate)}
-                      onMouseEnter={e => { const t = tipTags(l); t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
-                      onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
-                      onMouseLeave={() => setTip(null)}
-                      className="text-[11px] text-[#d1d7db] px-1 py-0.5 hover:bg-[#2a3942] rounded cursor-pointer flex gap-1.5">
-                      <span className="text-[#667781] shrink-0">{i + 1}.</span>
-                      <span className="truncate hover:text-[#00a884]">
-                        {l.title || l.organizer}{l.organizer && l.title ? ` · ${l.organizer}` : ''}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )
-          })}
+          {ROW_COLS.map(c => weekCell(c))}
+          {/* Deal + Rejected stacked in the same column */}
+          <div className="space-y-3">{STACK_COLS.map(c => weekCell(c))}</div>
         </div>
       </div>
 
@@ -184,7 +194,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
             {isOpen && (
               <div className="p-3">
                 {/* tiles */}
-                <div className="grid grid-cols-7 gap-2 mb-3">
+                <div className="grid grid-cols-8 gap-2 mb-3">
                   <div className="bg-[#2a3942] rounded-lg p-2 border border-[#3e4a52]">
                     <div className="text-[10px] text-[#8696a0] uppercase tracking-wide">Total Leads</div>
                     <div className="text-lg font-bold text-[#e9edef] mt-0.5">{day.total}</div>
@@ -197,13 +207,14 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                   ))}
                 </div>
 
-                {/* columns (drag targets) */}
+                {/* columns (drag targets) — Deal + Rejected stack in the last column */}
                 <div className="grid grid-cols-6 gap-2">
-                  {COLS.map(c => (
+                  {(() => {
+                    const dayCell = (c: typeof COLS[number], minH: string) => (
                     <div key={c.key}
                       onDragOver={e => e.preventDefault()}
                       onDrop={e => { e.preventDefault(); const id = Number(e.dataTransfer.getData('leadId')); if (id) onDrop(id, c.key, day.date) }}
-                      className="bg-[#0b141a] rounded-lg p-2 min-h-[70px] border border-[#222d34]">
+                      className={`bg-[#0b141a] rounded-lg p-2 ${minH} border border-[#222d34]`}>
                       <div className={`text-[10px] font-semibold mb-2 px-2 py-0.5 rounded-full inline-block border ${c.color}`}>
                         {c.icon} {c.label}
                       </div>
@@ -235,7 +246,16 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                         )})}
                       </div>
                     </div>
-                  ))}
+                    )
+                    return (
+                      <>
+                        {ROW_COLS.map(c => dayCell(c, 'min-h-[70px]'))}
+                        <div className="space-y-2">
+                          {STACK_COLS.map(c => dayCell(c, 'min-h-[30px]'))}
+                        </div>
+                      </>
+                    )
+                  })()}
                 </div>
               </div>
             )}

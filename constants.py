@@ -49,10 +49,11 @@ def compute_stage_advance(current_stage: str, tag: str):
 
 
 # ── Daily kanban columns (weekly buckets + 'Approached') ─────
-DAILY_COLUMNS = ["approached", "follow_up", "gmeet", "next_year", "ghosted", "deal"]
+# 'rejected' shares the Deal column slot in the UI (stacked below it).
+DAILY_COLUMNS = ["approached", "follow_up", "gmeet", "next_year", "ghosted", "deal", "rejected"]
 DAILY_COLUMN_LABELS = {
     "approached": "Approached", "follow_up": "Follow Up", "gmeet": "Gmeet",
-    "next_year": "Next Year", "ghosted": "Ghosted", "deal": "Deal",
+    "next_year": "Next Year", "ghosted": "Ghosted", "deal": "Deal", "rejected": "Rejected",
 }
 
 # Column-DEFINING tags: only these move a lead between kanban columns.
@@ -64,10 +65,11 @@ TAG_COLUMN = {
     "fu_needed": "follow_up", "wait_client": "follow_up",
     "gmeet_proposed": "gmeet", "gmeet_align": "gmeet",
     "event_not_prepared": "next_year",
-    "ghosted": "ghosted", "deal": "deal",
+    "ghosted": "ghosted", "deal": "deal", "rejected": "rejected",
 }
 # Furthest-progress ordering (Q2): higher rank wins when a lead has several tags in a day.
-COLUMN_RANK = {"approached": 1, "follow_up": 2, "gmeet": 3, "next_year": 4, "ghosted": 4, "deal": 5}
+COLUMN_RANK = {"approached": 1, "follow_up": 2, "gmeet": 3,
+               "next_year": 4, "ghosted": 4, "rejected": 4, "deal": 5}
 
 # Drag target column -> how to record it (Q3: append a logged interaction).
 COLUMN_TAG = {  # forward/next_year columns map to a representative SOP tag
@@ -75,8 +77,9 @@ COLUMN_TAG = {  # forward/next_year columns map to a representative SOP tag
     "gmeet": "gmeet_proposed", "next_year": "event_not_prepared",
 }
 COLUMN_STAGE = {  # terminal columns set the pipeline stage directly
-    "next_year": "NEXT_YEAR", "ghosted": "GHOSTED", "deal": "DEAL",
+    "next_year": "NEXT_YEAR", "ghosted": "GHOSTED", "deal": "DEAL", "rejected": "REJECTED",
 }
+TERMINAL_COLUMNS = ("ghosted", "deal", "rejected")   # set stage directly (no SOP tag exists)
 
 
 def furthest_column(tags) -> str:
