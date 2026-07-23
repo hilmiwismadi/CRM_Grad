@@ -123,6 +123,7 @@ export interface ActivityRow {
   user_name: string | null;
   event_title: string | null;
   event_organizer: string | null;
+  event_date: string | null;
   created_at: string;
 }
 export interface DailyKanbanDay {

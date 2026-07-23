@@ -81,7 +81,12 @@ export default function ActivityHistory({ onBack }: { onBack: () => void }) {
                 const d = describe(a)
                 return (
                   <tr key={a.id} className="border-b border-[#1a252c] hover:bg-[#141f26]">
-                    <td className="py-2 pr-4 text-[#8696a0] whitespace-nowrap">{fmtWhen(a.created_at)}</td>
+                    <td className="py-2 pr-4 text-[#8696a0] whitespace-nowrap">
+                      {fmtWhen(a.created_at)}
+                      {a.event_date && a.event_date !== fmtWhen(a.created_at).slice(0, 10) && (
+                        <span className="text-[10px] text-[#53bdeb] ml-1">· for {a.event_date}</span>
+                      )}
+                    </td>
                     <td className="py-2 pr-4 text-[#e9edef] whitespace-nowrap">{a.user_name || '—'}</td>
                     <td className="py-2 pr-4">
                       <span className="text-[#e9edef]">{a.event_title || `Lead #${a.lead_id}`}</span>

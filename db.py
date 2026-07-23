@@ -54,6 +54,12 @@ def init_db():
             conn.execute("UPDATE leads SET source = 'manual' WHERE scraper_post_id IS NULL")
         except sqlite3.OperationalError:
             pass
+        try:
+            # event_date = the day the interaction pertains to (kanban); created_at = real logged time (history)
+            conn.execute("ALTER TABLE lead_activity ADD COLUMN event_date TEXT")
+            conn.execute("UPDATE lead_activity SET event_date = date(created_at) WHERE event_date IS NULL")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS leads (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -210,6 +216,7 @@ def init_db():
                 contact_node_id INTEGER,
                 user_id         INTEGER REFERENCES users(id) ON DELETE SET NULL,
                 detail          TEXT,
+                event_date      TEXT,
                 created_at      TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -719,21 +726,16 @@ def update_user(user_id: int, data: dict) -> Optional[dict]:
 
 def _insert_activity(conn, lead_id: int, action: str, *, lead_state_id=None,
                      condition=None, tag=None, contact_node_id=None, user_id=None,
-                     detail=None, created_at=None):
+                     detail=None, created_at=None, event_date=None):
+    # created_at = real logged time (history). event_date = day it pertains to (kanban).
+    cols = ["lead_id", "lead_state_id", "action", "condition", "tag",
+            "contact_node_id", "user_id", "detail", "event_date"]
+    vals = [lead_id, lead_state_id, action, condition, tag,
+            contact_node_id, user_id, detail, event_date]
     if created_at:
-        conn.execute(
-            """INSERT INTO lead_activity
-               (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail, created_at),
-        )
-    else:
-        conn.execute(
-            """INSERT INTO lead_activity
-               (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail),
-        )
+        cols.append("created_at"); vals.append(created_at)
+    placeholders = ", ".join("?" for _ in cols)
+    conn.execute(f"INSERT INTO lead_activity ({', '.join(cols)}) VALUES ({placeholders})", vals)
 
 
 def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
@@ -746,8 +748,8 @@ def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
     `at_date` (YYYY-MM-DD) back-dates the activity to a specific day (for weekly recap)."""
     now = datetime.now().isoformat()
     _today = datetime.now().strftime("%Y-%m-%d")
-    # Consistent 'YYYY-MM-DD HH:MM:SS' format. Real time for today; noon for genuine past back-dating.
-    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")   # real logged time (history)
+    evd = at_date or _today                              # day it pertains to (kanban)
     with get_conn() as conn:
         existing = conn.execute(
             "SELECT * FROM lead_states WHERE lead_id = ? AND tag = ? AND is_active = 1 LIMIT 1",
@@ -775,7 +777,7 @@ def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
         # Always log the interaction event (drives the daily kanban placement).
         _insert_activity(conn, lead_id, log_action, lead_state_id=state_id, condition=condition,
                          tag=tag, contact_node_id=contact_node_id, user_id=user_id,
-                         detail=log_detail if log_detail is not None else note, created_at=ts)
+                         detail=log_detail if log_detail is not None else note, created_at=ts, event_date=evd)
         # Logging any reply implies the lead has responded -> auto-drop the 'No Reply' tag.
         if condition in ("reply_standard", "reply_prev_year") and tag != "no_reply":
             nr = conn.execute(
@@ -785,11 +787,11 @@ def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
             if nr:
                 conn.execute("UPDATE lead_states SET is_active = 0, updated_at = ? WHERE id = ?", (now, nr["id"]))
                 _insert_activity(conn, lead_id, "remove_state", lead_state_id=nr["id"], tag="no_reply",
-                                 user_id=user_id, detail="auto: reply logged", created_at=ts)
+                                 user_id=user_id, detail="auto: reply logged", created_at=ts, event_date=evd)
         if advance_stage:
             conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?",
                          (advance_stage, now, lead_id))
-            _insert_activity(conn, lead_id, "stage_advance", user_id=user_id, detail=advance_stage, created_at=ts)
+            _insert_activity(conn, lead_id, "stage_advance", user_id=user_id, detail=advance_stage, created_at=ts, event_date=evd)
         row = conn.execute("SELECT * FROM lead_states WHERE id = ?", (state_id,)).fetchone()
     return dict(row)
 
@@ -849,12 +851,12 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
     with get_conn() as conn:
         today = conn.execute("SELECT date('now')").fetchone()[0]
         rows = conn.execute(
-            """SELECT date(a.created_at) AS day, a.lead_id, a.tag,
+            """SELECT COALESCE(a.event_date, date(a.created_at)) AS day, a.lead_id, a.tag,
                       l.event_title, l.event_organizer
                FROM lead_activity a JOIN leads l ON l.id = a.lead_id
                WHERE a.tag IS NOT NULL AND a.action IN ('add_state', 'classify', 'move', 'add_to_board')
-                 AND date(a.created_at) BETWEEN ? AND ?
-               ORDER BY a.created_at ASC, a.id ASC""",
+                 AND COALESCE(a.event_date, date(a.created_at)) BETWEEN ? AND ?
+               ORDER BY a.id ASC""",
             (start_date, end_date),
         ).fetchall()
 
@@ -928,11 +930,16 @@ def remove_lead_from_day(lead_id: int, day: str) -> int:
     any states created that date. Other days' history is untouched."""
     with get_conn() as conn:
         cur = conn.execute(
-            "DELETE FROM lead_activity WHERE lead_id = ? AND date(created_at) = ?", (lead_id, day)
-        )
-        conn.execute(
-            "UPDATE lead_states SET is_active = 0 WHERE lead_id = ? AND date(created_at) = ? AND is_active = 1",
+            "DELETE FROM lead_activity WHERE lead_id = ? AND COALESCE(event_date, date(created_at)) = ?",
             (lead_id, day),
+        )
+        # Deactivate any states no longer backed by remaining activity for this lead.
+        conn.execute(
+            """UPDATE lead_states SET is_active = 0
+               WHERE lead_id = ? AND is_active = 1
+                 AND id NOT IN (SELECT lead_state_id FROM lead_activity
+                                WHERE lead_id = ? AND lead_state_id IS NOT NULL)""",
+            (lead_id, lead_id),
         )
     return cur.rowcount
 
@@ -946,11 +953,12 @@ def classify_terminal(lead_id: int, column: str, user_id: Optional[int] = None,
         return None
     now = datetime.now().isoformat()
     _today = datetime.now().strftime("%Y-%m-%d")
-    ts = f"{at_date} 12:00:00" if (at_date and at_date != _today) else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")   # real logged time
+    evd = at_date or _today                              # day it pertains to (kanban)
     with get_conn() as conn:
         conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?", (stage, now, lead_id))
         _insert_activity(conn, lead_id, log_action, tag=column, user_id=user_id,
-                         detail=log_detail if log_detail is not None else stage, created_at=ts)
+                         detail=log_detail if log_detail is not None else stage, created_at=ts, event_date=evd)
     return stage
 
 
