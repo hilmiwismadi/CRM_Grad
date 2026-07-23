@@ -17,8 +17,8 @@ const COLS = [
 export default function DailyKanban({ start, end }: { start: string; end: string }) {
   const [data, setData] = useState<DailyKanbanResponse | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [loggerLead, setLoggerLead] = useState<DailyKanbanLead | null>(null)
-  const [showAdd, setShowAdd] = useState(false)
+  const [loggerTarget, setLoggerTarget] = useState<{ lead: DailyKanbanLead; date: string } | null>(null)
+  const [addDate, setAddDate] = useState<string | null>(null)
 
   const today = new Date().toLocaleDateString('en-CA')  // YYYY-MM-DD (local)
   const includesToday = start <= today && today <= end
@@ -27,43 +27,45 @@ export default function DailyKanban({ start, end }: { start: string; end: string
     api.getDailyKanban(start, end)
       .then(d => {
         setData(d)
-        setExpanded(prev => prev.size ? prev : new Set(d.days.slice(0, 1).map(x => x.date)))  // auto-open newest
+        // ongoing week -> open all days for recap; past week -> just the newest
+        setExpanded(prev => prev.size ? prev
+          : new Set((includesToday ? d.days : d.days.slice(0, 1)).map(x => x.date)))
       })
       .catch(() => {})
-  }, [start, end])
+  }, [start, end, includesToday])
 
   useEffect(() => { load() }, [load])
 
   function toggle(date: string) {
     setExpanded(p => { const n = new Set(p); n.has(date) ? n.delete(date) : n.add(date); return n })
   }
+  const expandAll = () => setExpanded(new Set((data?.days || []).map(d => d.date)))
+  const collapseAll = () => setExpanded(new Set())
 
-  async function onDrop(leadId: number, column: string) {
-    try { await api.classifyLead(leadId, column) } finally { load() }
+  async function onDrop(leadId: number, column: string, date: string) {
+    try { await api.classifyLead(leadId, column, date) } finally { load() }
   }
 
-  // Add a lead into today's kanban (defaults to Approached; drag/log to move it).
+  // Add a lead into a specific day's kanban (defaults to Approached; drag/log to move it).
   async function addLead(leadId: number) {
-    await api.classifyLead(leadId, 'approached')
-    setShowAdd(false); load()
+    if (addDate) await api.classifyLead(leadId, 'approached', addDate)
+    setAddDate(null); load()
   }
 
   if (!data) return null
 
   return (
     <div className="space-y-2">
-      {includesToday && (
-        <div className="flex justify-end">
-          <button onClick={() => setShowAdd(true)}
-            className="px-3 py-1 rounded-lg bg-[#00a884] text-white text-xs font-semibold hover:bg-[#06cf9c] transition-colors">
-            + Add Lead to Today
-          </button>
+      {data.days.length > 1 && (
+        <div className="flex justify-end gap-1">
+          <button onClick={expandAll} className="px-2 py-0.5 rounded text-[10px] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33]">Expand all</button>
+          <button onClick={collapseAll} className="px-2 py-0.5 rounded text-[10px] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33]">Collapse all</button>
         </div>
       )}
 
       {data.days.length === 0 && (
         <div className="text-xs text-[#667781] italic px-1 py-2">
-          No daily activity logged in this period yet. {includesToday ? 'Use “+ Add Lead to Today”, or log interactions on a lead.' : 'Log interactions on a lead and they appear here per day.'}
+          No daily activity logged in this period yet. {includesToday ? 'Use “+ Add” on a day, or log interactions on a lead.' : 'Log interactions on a lead and they appear here per day.'}
         </div>
       )}
 
@@ -71,16 +73,20 @@ export default function DailyKanban({ start, end }: { start: string; end: string
         const isOpen = expanded.has(day.date)
         return (
           <div key={day.date} className="border border-[#222d34] rounded-lg overflow-hidden">
-            <button onClick={() => toggle(day.date)}
-              className="w-full flex items-center justify-between px-4 py-2 bg-[#1a252c] hover:bg-[#202c33] transition-colors">
-              <span className="text-sm font-semibold text-[#e9edef]">{isOpen ? '▼' : '▶'} 📅 {day.date}</span>
+            <div className="w-full flex items-center justify-between px-4 py-2 bg-[#1a252c]">
+              <button onClick={() => toggle(day.date)}
+                className="flex items-center gap-2 text-sm font-semibold text-[#e9edef] flex-1 text-left hover:text-[#00a884] transition-colors">
+                {isOpen ? '▼' : '▶'} 📅 {day.date}
+                <span className="text-[10px] text-[#8696a0] font-normal">{day.total} leads</span>
+              </button>
               <span className="flex items-center gap-1.5 text-[10px] flex-wrap justify-end">
-                <span className="text-[#8696a0]">{day.total} leads</span>
                 {COLS.map(c => (day.columns[c.key]?.length
                   ? <span key={c.key} className={`px-1.5 py-0.5 rounded border ${c.color}`}>{c.icon} {day.columns[c.key].length}</span>
                   : null))}
+                <button onClick={() => setAddDate(day.date)}
+                  className="px-2 py-0.5 rounded bg-[#00a884] text-white font-semibold hover:bg-[#06cf9c]">+ Add</button>
               </span>
-            </button>
+            </div>
 
             {isOpen && (
               <div className="p-3">
@@ -103,7 +109,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                   {COLS.map(c => (
                     <div key={c.key}
                       onDragOver={e => e.preventDefault()}
-                      onDrop={e => { e.preventDefault(); const id = Number(e.dataTransfer.getData('leadId')); if (id) onDrop(id, c.key) }}
+                      onDrop={e => { e.preventDefault(); const id = Number(e.dataTransfer.getData('leadId')); if (id) onDrop(id, c.key, day.date) }}
                       className="bg-[#0b141a] rounded-lg p-2 min-h-[70px] border border-[#222d34]">
                       <div className={`text-[10px] font-semibold mb-2 px-2 py-0.5 rounded-full inline-block border ${c.color}`}>
                         {c.icon} {c.label}
@@ -112,7 +118,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                         {(day.columns[c.key] || []).map(l => (
                           <div key={l.id} draggable
                             onDragStart={e => e.dataTransfer.setData('leadId', String(l.id))}
-                            onClick={() => setLoggerLead(l)}
+                            onClick={() => setLoggerTarget({ lead: l, date: day.date })}
                             title="Click to log · drag to reclassify"
                             className="text-[11px] text-[#d1d7db] bg-[#202c33] rounded px-2 py-1 cursor-pointer hover:bg-[#2a3942] border border-transparent hover:border-[#00a884] truncate">
                             {l.organizer || l.title}
@@ -129,20 +135,21 @@ export default function DailyKanban({ start, end }: { start: string; end: string
       })}
 
       {/* add-lead modal */}
-      {showAdd && <AddLeadModal onClose={() => setShowAdd(false)} onAdd={addLead} />}
+      {addDate && <AddLeadModal date={addDate} onClose={() => setAddDate(null)} onAdd={addLead} />}
 
       {/* interaction logger modal */}
-      {loggerLead && (
+      {loggerTarget && (
         <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4"
-          onClick={() => { setLoggerLead(null); load() }}>
+          onClick={() => { setLoggerTarget(null); load() }}>
           <div className="bg-[#1f2c33] rounded-xl p-5 w-[560px] max-w-[95vw] border border-[#222d34]"
             onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-[#e9edef]">🗂️ {loggerLead.organizer || loggerLead.title}</h3>
-              <button onClick={() => { setLoggerLead(null); load() }}
+              <h3 className="text-sm font-bold text-[#e9edef]">🗂️ {loggerTarget.lead.organizer || loggerTarget.lead.title}
+                <span className="text-[10px] text-[#8696a0] font-normal ml-2">· {loggerTarget.date}</span></h3>
+              <button onClick={() => { setLoggerTarget(null); load() }}
                 className="text-[#8696a0] hover:text-[#e9edef] text-xs">Close</button>
             </div>
-            <InteractionLogger leadId={loggerLead.id} onChanged={load} />
+            <InteractionLogger leadId={loggerTarget.lead.id} atDate={loggerTarget.date} onChanged={load} />
           </div>
         </div>
       )}
@@ -150,8 +157,8 @@ export default function DailyKanban({ start, end }: { start: string; end: string
   )
 }
 
-// Add a lead to today's kanban: pick an existing lead (searchable) or create one manually.
-function AddLeadModal({ onClose, onAdd }: { onClose: () => void; onAdd: (leadId: number) => void }) {
+// Add a lead to a day's kanban: pick an existing lead (searchable) or create one manually.
+function AddLeadModal({ date, onClose, onAdd }: { date: string; onClose: () => void; onAdd: (leadId: number) => void }) {
   const [mode, setMode] = useState<'db' | 'manual'>('db')
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<Lead[]>([])
@@ -181,7 +188,7 @@ function AddLeadModal({ onClose, onAdd }: { onClose: () => void; onAdd: (leadId:
       <div className="bg-[#1f2c33] rounded-xl p-5 w-[520px] max-w-[95vw] max-h-[80vh] flex flex-col border border-[#222d34]"
         onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-[#e9edef]">+ Add Lead to Today (Approached)</h3>
+          <h3 className="text-sm font-bold text-[#e9edef]">+ Add Lead → {date} (Approached)</h3>
           <button onClick={onClose} className="text-[#8696a0] hover:text-[#e9edef] text-xs">Close</button>
         </div>
 

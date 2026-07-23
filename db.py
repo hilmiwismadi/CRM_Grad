@@ -718,23 +718,33 @@ def update_user(user_id: int, data: dict) -> Optional[dict]:
 # ─── LEAD STATES + ACTIVITY (Daily SOP Tracker) ───────────────
 
 def _insert_activity(conn, lead_id: int, action: str, *, lead_state_id=None,
-                     condition=None, tag=None, contact_node_id=None, user_id=None, detail=None):
-    conn.execute(
-        """INSERT INTO lead_activity
-           (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail),
-    )
+                     condition=None, tag=None, contact_node_id=None, user_id=None,
+                     detail=None, created_at=None):
+    if created_at:
+        conn.execute(
+            """INSERT INTO lead_activity
+               (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail, created_at),
+        )
+    else:
+        conn.execute(
+            """INSERT INTO lead_activity
+               (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (lead_id, lead_state_id, action, condition, tag, contact_node_id, user_id, detail),
+        )
 
 
 def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
                    contact_node_id=None, fu_datetime=None, gmeet_datetime=None,
-                   note=None, advance_stage: Optional[str] = None) -> dict:
+                   note=None, advance_stage: Optional[str] = None,
+                   at_date: Optional[str] = None) -> dict:
     """Add/refresh a state on a lead + write the activity row (+ optional monotonic
-    stage advance), in one transaction. Each tag exists at most ONCE per lead (active):
-    re-adding an existing tag reuses the chip but still logs an activity event (so the
-    daily kanban can re-place the card). This is the single write path for interactions."""
+    stage advance), in one transaction. Each tag exists at most ONCE per lead (active).
+    `at_date` (YYYY-MM-DD) back-dates the activity to a specific day (for weekly recap)."""
     now = datetime.now().isoformat()
+    ts = f"{at_date} 12:00:00" if at_date else now
     with get_conn() as conn:
         existing = conn.execute(
             "SELECT * FROM lead_states WHERE lead_id = ? AND tag = ? AND is_active = 1 LIMIT 1",
@@ -754,18 +764,18 @@ def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
         else:
             cur = conn.execute(
                 """INSERT INTO lead_states
-                   (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note),
+                   (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note, ts, ts),
             )
             state_id = cur.lastrowid
-        # Always log the interaction event (drives the daily kanban's latest-wins placement).
+        # Always log the interaction event (drives the daily kanban placement).
         _insert_activity(conn, lead_id, "add_state", lead_state_id=state_id, condition=condition,
-                         tag=tag, contact_node_id=contact_node_id, user_id=user_id, detail=note)
+                         tag=tag, contact_node_id=contact_node_id, user_id=user_id, detail=note, created_at=ts)
         if advance_stage:
             conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?",
                          (advance_stage, now, lead_id))
-            _insert_activity(conn, lead_id, "stage_advance", user_id=user_id, detail=advance_stage)
+            _insert_activity(conn, lead_id, "stage_advance", user_id=user_id, detail=advance_stage, created_at=ts)
         row = conn.execute("SELECT * FROM lead_states WHERE id = ?", (state_id,)).fetchone()
     return dict(row)
 
@@ -816,10 +826,14 @@ def remove_lead_state(state_id: int, *, user_id=None) -> bool:
 
 
 def daily_kanban(start_date: str, end_date: str) -> list[dict]:
-    """Derive per-day kanban (newest day first) from the activity log for a period.
-    Each lead appears once per day, in the column of its LATEST tag that day, so a
-    drag re-classifies freely in either direction (fix: client changed mind / mistake)."""
+    """Per-day kanban (newest day first) from the activity log for a period.
+    Placement carries forward: only column-DEFINING tags move a lead between columns;
+    annotation tags (Send PDF, etc.) keep the card where it is. For an ongoing period
+    (end >= today) every calendar day start..today is shown (even empty) so the whole
+    week can be recapped; a fully-past period shows only days that had activity."""
+    from datetime import date as _date, timedelta as _td
     with get_conn() as conn:
+        today = conn.execute("SELECT date('now')").fetchone()[0]
         rows = conn.execute(
             """SELECT date(a.created_at) AS day, a.lead_id, a.tag,
                       l.event_title, l.event_organizer
@@ -828,32 +842,45 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
                ORDER BY a.created_at ASC, a.id ASC""",
             (start_date, end_date),
         ).fetchall()
-    days: dict = {}
+
+    running_col: dict = {}     # lead_id -> current column (column-defining tags only)
+    placement: dict = {}       # (day, lead_id) -> column
+    touched: dict = {}         # day -> {lead_id: info}
     for r in rows:
-        # overwrite -> the last (most recent) tag for a lead that day wins
-        days.setdefault(r["day"], {})[r["lead_id"]] = {
-            "id": r["lead_id"], "title": r["event_title"],
-            "organizer": r["event_organizer"], "tag": r["tag"],
+        day, lead = r["day"], r["lead_id"]
+        if r["tag"] in constants.TAG_COLUMN:
+            running_col[lead] = constants.TAG_COLUMN[r["tag"]]
+        placement[(day, lead)] = running_col.get(lead, "approached")
+        touched.setdefault(day, {})[lead] = {
+            "id": lead, "title": r["event_title"], "organizer": r["event_organizer"],
         }
+
+    show_days = set(touched.keys())
+    if end_date >= today:                       # ongoing period -> fill in every day up to today
+        d, last = _date.fromisoformat(start_date), _date.fromisoformat(min(end_date, today))
+        while d <= last:
+            show_days.add(d.isoformat()); d += _td(days=1)
+
     out = []
-    for day in sorted(days.keys(), reverse=True):
+    for day in sorted(show_days, reverse=True):
         cols = {c: [] for c in constants.DAILY_COLUMNS}
-        for info in days[day].values():
-            col = constants.TAG_COLUMN.get(info["tag"], "approached")
-            cols[col].append({"id": info["id"], "title": info["title"], "organizer": info["organizer"]})
-        out.append({"date": day, "total": len(days[day]), "columns": cols})
+        for lead, info in touched.get(day, {}).items():
+            cols[placement[(day, lead)]].append(info)
+        out.append({"date": day, "total": len(touched.get(day, {})), "columns": cols})
     return out
 
 
-def classify_terminal(lead_id: int, column: str, user_id: Optional[int] = None) -> Optional[str]:
+def classify_terminal(lead_id: int, column: str, user_id: Optional[int] = None,
+                      at_date: Optional[str] = None) -> Optional[str]:
     """Drag to a terminal column (ghosted/deal): set the pipeline stage + log activity."""
     stage = constants.COLUMN_STAGE.get(column)
     if not stage:
         return None
     now = datetime.now().isoformat()
+    ts = f"{at_date} 12:00:00" if at_date else now
     with get_conn() as conn:
         conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?", (stage, now, lead_id))
-        _insert_activity(conn, lead_id, "classify", tag=column, user_id=user_id, detail=stage)
+        _insert_activity(conn, lead_id, "classify", tag=column, user_id=user_id, detail=stage, created_at=ts)
     return stage
 
 

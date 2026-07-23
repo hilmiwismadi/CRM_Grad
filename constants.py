@@ -55,11 +55,12 @@ DAILY_COLUMN_LABELS = {
     "next_year": "Next Year", "ghosted": "Ghosted", "deal": "Deal",
 }
 
-# Which column an activity tag lands in. 'ghosted'/'deal' are pseudo-tags emitted
-# by drag-classify (no natural SOP tag exists for terminal buckets).
+# Column-DEFINING tags: only these move a lead between kanban columns.
+# 'ghosted'/'deal' are pseudo-tags emitted by drag-classify (no natural SOP tag).
+# Annotation tags (send_pdf_link, receive_client_pdf, first_hand_given) are
+# deliberately NOT here — they are progress notes and must NOT reclassify the card.
 TAG_COLUMN = {
-    "no_reply": "approached", "send_pdf_link": "approached",
-    "receive_client_pdf": "approached", "first_hand_given": "approached",
+    "no_reply": "approached",
     "fu_needed": "follow_up", "wait_client": "follow_up",
     "gmeet_proposed": "gmeet", "gmeet_align": "gmeet",
     "event_not_prepared": "next_year",

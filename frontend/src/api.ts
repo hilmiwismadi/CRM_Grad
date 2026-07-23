@@ -71,6 +71,7 @@ export const api = {
   addLeadState: (leadId: number, data: {
     condition: string; tag: string; contact_node_id?: number | null;
     fu_datetime?: string | null; gmeet_datetime?: string | null; note?: string | null;
+    at_date?: string | null;
   }) => post<{ state: LeadState; advanced_stage: string | null }>(`/leads/${leadId}/states`, data),
   updateLeadState: (id: number, data: { fu_datetime?: string; gmeet_datetime?: string; note?: string }) =>
     post<LeadState>(`/states/${id}`, data),
@@ -78,8 +79,8 @@ export const api = {
 
   getDailyKanban: (start: string, end: string) =>
     get<DailyKanbanResponse>(`/sales-reports/daily?start=${start}&end=${end}`),
-  classifyLead: (leadId: number, column: string) =>
-    post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column }),
+  classifyLead: (leadId: number, column: string, atDate?: string) =>
+    post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column, at_date: atDate }),
 
   listLeads: (tab?: string, search?: string, page?: number, perPage?: number) =>
     get<LeadsResponse>(`/leads?tab=${tab || 'all'}&search=${encodeURIComponent(search || '')}&page=${page || 1}&per_page=${perPage || 25}`),

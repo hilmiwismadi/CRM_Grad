@@ -102,6 +102,7 @@ class StateCreate(BaseModel):
     fu_datetime: Optional[str] = None
     gmeet_datetime: Optional[str] = None
     note: Optional[str] = None
+    at_date: Optional[str] = None
 
 class StateUpdate(BaseModel):
     fu_datetime: Optional[str] = None
@@ -110,6 +111,7 @@ class StateUpdate(BaseModel):
 
 class ClassifyPayload(BaseModel):
     column: str
+    at_date: Optional[str] = None
 
 # ── Auth helpers ─────────────────────────────────────────────
 
@@ -298,7 +300,7 @@ def add_state(lead_id: int, data: StateCreate, user: dict = Depends(current_user
         lead_id, data.condition, data.tag,
         user_id=user["id"], contact_node_id=data.contact_node_id,
         fu_datetime=data.fu_datetime, gmeet_datetime=data.gmeet_datetime,
-        note=data.note, advance_stage=advance,
+        note=data.note, advance_stage=advance, at_date=data.at_date,
     )
     return {"state": state, "advanced_stage": advance}
 
@@ -339,10 +341,10 @@ def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(curr
         tag = constants.COLUMN_TAG[column]
         cond = constants.SOP_TAGS[tag]["condition"]
         advance = constants.compute_stage_advance(lead.get("pipeline_stage"), tag)
-        state = add_lead_state(lead_id, cond, tag, user_id=user["id"], advance_stage=advance)
+        state = add_lead_state(lead_id, cond, tag, user_id=user["id"], advance_stage=advance, at_date=data.at_date)
         return {"ok": True, "state": state, "advanced_stage": advance}
     elif column in constants.COLUMN_STAGE and column in ("ghosted", "deal"):
-        stage = classify_terminal(lead_id, column, user_id=user["id"])
+        stage = classify_terminal(lead_id, column, user_id=user["id"], at_date=data.at_date)
         return {"ok": True, "stage": stage}
     raise HTTPException(400, "Unknown column")
 

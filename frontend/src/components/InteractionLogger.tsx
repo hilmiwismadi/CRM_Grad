@@ -6,11 +6,12 @@ import { api } from '../api'
 // Reusable SOP interaction logger — used in the chat LeadInfoPanel and the
 // sales-report daily kanban. Fetches its own states; reports stage advances up.
 export default function InteractionLogger({
-  leadId, activeContactId = null, activeLabel, onStageAdvance, onChanged,
+  leadId, activeContactId = null, activeLabel, atDate, onStageAdvance, onChanged,
 }: {
   leadId: number
   activeContactId?: number | null
   activeLabel?: string
+  atDate?: string          // back-date the interaction to this day (weekly recap)
   onStageAdvance?: (stage: string) => void
   onChanged?: () => void
 }) {
@@ -36,6 +37,7 @@ export default function InteractionLogger({
         contact_node_id: activeContactId,
         fu_datetime: fu || null, gmeet_datetime: gmeet || null,
         note: logNote || null,
+        at_date: atDate || null,
       })
       setStates(prev => prev.some(s => s.id === res.state.id)
         ? prev.map(s => s.id === res.state.id ? res.state : s)   // tag already present -> refresh, no dup
