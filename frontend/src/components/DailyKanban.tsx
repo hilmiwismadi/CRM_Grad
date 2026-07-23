@@ -8,6 +8,23 @@ import { TAG_LABEL } from '../sopTags'
 const tagLabel = (t?: string | null) =>
   t ? (TAG_LABEL[t] || ({ ghosted: 'Ghosted', deal: 'Deal' } as Record<string, string>)[t] || t) : '—'
 
+// Per-tag icon + color for the aesthetic hover tooltip.
+const TAG_META: Record<string, { icon: string; cls: string }> = {
+  no_reply:           { icon: '📭', cls: 'bg-blue-500/25 text-blue-200 border-blue-400/50' },
+  send_pdf_link:      { icon: '📄', cls: 'bg-sky-500/25 text-sky-200 border-sky-400/50' },
+  receive_client_pdf: { icon: '📥', cls: 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50' },
+  first_hand_given:   { icon: '🤝', cls: 'bg-teal-500/25 text-teal-200 border-teal-400/50' },
+  fu_needed:          { icon: '📋', cls: 'bg-yellow-500/25 text-yellow-200 border-yellow-400/50' },
+  wait_client:        { icon: '⌛', cls: 'bg-amber-500/25 text-amber-200 border-amber-400/50' },
+  gmeet_proposed:     { icon: '📹', cls: 'bg-green-500/25 text-green-200 border-green-400/50' },
+  gmeet_align:        { icon: '✅', cls: 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50' },
+  event_not_prepared: { icon: '🗓️', cls: 'bg-gray-500/25 text-gray-200 border-gray-400/50' },
+  ghosted:            { icon: '⚫', cls: 'bg-red-500/25 text-red-200 border-red-400/50' },
+  deal:               { icon: '🏆', cls: 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50' },
+}
+const tipFor = (t?: string | null) =>
+  (t && TAG_META[t]) || { icon: '🗂️', cls: 'bg-[#2a3942] text-[#e9edef] border-[#3e4a52]' }
+
 // Daily kanban columns (weekly buckets + Approached). Drag a card into a column
 // to log an interaction; click a card to open the interaction logger.
 const COLS = [
@@ -26,9 +43,15 @@ export default function DailyKanban({ start, end }: { start: string; end: string
   const [addDate, setAddDate] = useState<string | null>(null)
   const [showDeal, setShowDeal] = useState(false)
   const [dealLead, setDealLead] = useState<Lead | null>(null)
+  const [tip, setTip] = useState<{ tag: string; x: number; y: number } | null>(null)
+
+  const today = new Date().toLocaleDateString('en-CA')  // YYYY-MM-DD (local)
+  const includesToday = start <= today && today <= end
+  // Date used when logging from the weekly summary (today if within period, else period end).
+  const logDate = includesToday ? today : end
 
   function openLogger(lead: DailyKanbanLead, date: string) {
-    setShowDeal(false); setDealLead(null); setLoggerTarget({ lead, date })
+    setShowDeal(false); setDealLead(null); setTip(null); setLoggerTarget({ lead, date })
   }
   async function toggleDeal() {
     if (!showDeal && !dealLead && loggerTarget) {
@@ -36,9 +59,6 @@ export default function DailyKanban({ start, end }: { start: string; end: string
     }
     setShowDeal(v => !v)
   }
-
-  const today = new Date().toLocaleDateString('en-CA')  // YYYY-MM-DD (local)
-  const includesToday = start <= today && today <= end
 
   const load = useCallback(() => {
     api.getDailyKanban(start, end)
@@ -79,12 +99,59 @@ export default function DailyKanban({ start, end }: { start: string; end: string
 
   return (
     <div className="space-y-2">
-      {data.days.length > 1 && (
-        <div className="flex justify-end gap-1">
-          <button onClick={expandAll} className="px-2 py-0.5 rounded text-[10px] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33]">Expand all</button>
-          <button onClick={collapseAll} className="px-2 py-0.5 rounded text-[10px] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33]">Collapse all</button>
+      {/* Weekly summary — AUTO from the Kanban activity, read-only (updates only when the daily kanban changes) */}
+      <div className="border-b border-[#222d34] pb-4 mb-1">
+        <div className="text-xs font-semibold text-[#8696a0] uppercase tracking-wide mb-2">📊 This Week (auto)</div>
+        <div className="grid grid-cols-7 gap-2 mb-3">
+          <div className="bg-[#2a3942] rounded-lg p-2 border border-[#3e4a52]">
+            <div className="text-[10px] text-[#8696a0] uppercase tracking-wide">Total Leads</div>
+            <div className="text-lg font-bold text-[#e9edef] mt-0.5">{data.week.total}</div>
+          </div>
+          {COLS.map(c => (
+            <div key={c.key} className={`rounded-lg p-2 border ${c.color}`}>
+              <div className="text-[10px] uppercase tracking-wide opacity-80">{c.icon} {c.label}</div>
+              <div className="text-lg font-bold mt-0.5">{data.week.columns[c.key]?.length || 0}</div>
+            </div>
+          ))}
         </div>
-      )}
+        <div className="grid grid-cols-6 gap-3">
+          {COLS.map(c => {
+            const items = data.week.columns[c.key] || []
+            return (
+              <div key={c.key}>
+                <div className={`text-[11px] font-semibold mb-2 px-2 py-0.5 rounded-full inline-block border ${c.color}`}>
+                  {c.icon} {c.label} ({items.length})
+                </div>
+                {items.length === 0 && <div className="text-[11px] text-[#667781] italic px-1">—</div>}
+                <ol className="list-none space-y-0.5">
+                  {items.map((l, i) => (
+                    <li key={l.id} onClick={() => openLogger(l, logDate)}
+                      onMouseEnter={e => l.last_tag && setTip({ tag: l.last_tag, x: e.clientX, y: e.clientY })}
+                      onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
+                      onMouseLeave={() => setTip(null)}
+                      className="text-[11px] text-[#d1d7db] px-1 py-0.5 hover:bg-[#2a3942] rounded cursor-pointer flex gap-1.5">
+                      <span className="text-[#667781] shrink-0">{i + 1}.</span>
+                      <span className="truncate hover:text-[#00a884]">
+                        {l.title || l.organizer}{l.organizer && l.title ? ` · ${l.organizer}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between">
+        <div className="text-xs font-semibold text-[#8696a0] uppercase tracking-wide">🗓️ Daily Breakdown</div>
+        {data.days.length > 1 && (
+          <div className="flex gap-1">
+            <button onClick={expandAll} className="px-2 py-0.5 rounded text-[10px] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33]">Expand all</button>
+            <button onClick={collapseAll} className="px-2 py-0.5 rounded text-[10px] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33]">Collapse all</button>
+          </div>
+        )}
+      </div>
 
       {data.days.length === 0 && (
         <div className="text-xs text-[#667781] italic px-1 py-2">
@@ -144,7 +211,9 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                           return (
                           <div key={l.id} draggable
                             onDragStart={e => e.dataTransfer.setData('leadId', String(l.id))}
-                            title={`Last input: ${tagLabel(l.last_tag)}  ·  Click to log · drag to reclassify`}
+                            onMouseEnter={e => l.last_tag && setTip({ tag: l.last_tag, x: e.clientX, y: e.clientY })}
+                            onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
+                            onMouseLeave={() => setTip(null)}
                             className="group flex items-start gap-1 text-[11px] bg-[#202c33] rounded px-2 py-1 border border-transparent hover:border-[#00a884]">
                             <div onClick={() => openLogger(l, day.date)}
                               className="flex-1 min-w-0 cursor-pointer">
@@ -207,6 +276,17 @@ export default function DailyKanban({ start, end }: { start: string; end: string
               <button onClick={() => removeFromDay(loggerTarget.lead.id, loggerTarget.date)}
                 className="text-[11px] text-red-400 hover:text-red-300">🗑️ Remove from board ({loggerTarget.date})</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* aesthetic hover tooltip — last input tag, colored by tag */}
+      {tip && (
+        <div className="fixed z-[80] pointer-events-none" style={{ left: tip.x + 14, top: tip.y + 14 }}>
+          <div className={`flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border shadow-xl ${tipFor(tip.tag).cls}`}>
+            <span>{tipFor(tip.tag).icon}</span>
+            <span className="opacity-60">Last:</span>
+            <span>{tagLabel(tip.tag)}</span>
           </div>
         </div>
       )}

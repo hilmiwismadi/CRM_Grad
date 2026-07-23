@@ -890,7 +890,18 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
         for lead, info in touched.get(day, {}).items():
             cols[placement[(day, lead)]].append(info)
         out.append({"date": day, "total": len(touched.get(day, {})), "columns": cols})
-    return out
+
+    # Weekly roll-up: each lead once, in its FINAL column for the period (auto, read-only).
+    seen: dict = {}
+    for members in touched.values():
+        for lead, info in members.items():
+            seen[lead] = info
+    week_cols = {c: [] for c in constants.DAILY_COLUMNS}
+    for lead, info in seen.items():
+        week_cols[running_col.get(lead, "approached")].append(info)
+    week = {"total": len(seen), "columns": week_cols}
+
+    return {"days": out, "week": week}
 
 
 def remove_lead_from_day(lead_id: int, day: str) -> int:

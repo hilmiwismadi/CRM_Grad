@@ -129,10 +129,15 @@ export interface DailyKanbanDay {
   total: number;
   columns: Record<string, DailyKanbanLead[]>;
 }
+export interface DailyKanbanWeek {
+  total: number;
+  columns: Record<string, DailyKanbanLead[]>;
+}
 export interface DailyKanbanResponse {
   columns: string[];
   labels: Record<string, string>;
   days: DailyKanbanDay[];
+  week: DailyKanbanWeek;
 }
 
 export interface LeadState {

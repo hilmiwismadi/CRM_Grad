@@ -328,10 +328,11 @@ def get_activity(lead_id: Optional[int] = None, date: Optional[str] = None,
 
 @app.get("/api/sales-reports/daily")
 def get_daily_kanban(start: str, end: str, _: dict = Depends(current_user)):
-    """Per-day kanban derived from the activity log, for a weekly period."""
+    """Per-day kanban + weekly roll-up, derived from the activity log."""
+    res = daily_kanban(start, end)
     return {"columns": constants.DAILY_COLUMNS,
             "labels": constants.DAILY_COLUMN_LABELS,
-            "days": daily_kanban(start, end)}
+            "days": res["days"], "week": res["week"]}
 
 @app.post("/api/leads/{lead_id}/classify")
 def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(current_user)):
