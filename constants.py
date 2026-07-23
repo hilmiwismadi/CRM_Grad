@@ -46,3 +46,43 @@ def compute_stage_advance(current_stage: str, tag: str):
         # current stage is an off-ramp / unknown -> respect it, don't auto-change
         return None
     return target if STAGE_RANK[target] > cur_rank else None
+
+
+# ── Daily kanban columns (weekly buckets + 'Approached') ─────
+DAILY_COLUMNS = ["approached", "follow_up", "gmeet", "next_year", "ghosted", "deal"]
+DAILY_COLUMN_LABELS = {
+    "approached": "Approached", "follow_up": "Follow Up", "gmeet": "Gmeet",
+    "next_year": "Next Year", "ghosted": "Ghosted", "deal": "Deal",
+}
+
+# Which column an activity tag lands in. 'ghosted'/'deal' are pseudo-tags emitted
+# by drag-classify (no natural SOP tag exists for terminal buckets).
+TAG_COLUMN = {
+    "no_reply": "approached", "send_pdf_link": "approached",
+    "receive_client_pdf": "approached", "first_hand_given": "approached",
+    "fu_needed": "follow_up", "wait_client": "follow_up",
+    "gmeet_proposed": "gmeet", "gmeet_align": "gmeet",
+    "event_not_prepared": "next_year",
+    "ghosted": "ghosted", "deal": "deal",
+}
+# Furthest-progress ordering (Q2): higher rank wins when a lead has several tags in a day.
+COLUMN_RANK = {"approached": 1, "follow_up": 2, "gmeet": 3, "next_year": 4, "ghosted": 4, "deal": 5}
+
+# Drag target column -> how to record it (Q3: append a logged interaction).
+COLUMN_TAG = {  # forward/next_year columns map to a representative SOP tag
+    "approached": "no_reply", "follow_up": "fu_needed",
+    "gmeet": "gmeet_proposed", "next_year": "event_not_prepared",
+}
+COLUMN_STAGE = {  # terminal columns set the pipeline stage directly
+    "next_year": "NEXT_YEAR", "ghosted": "GHOSTED", "deal": "DEAL",
+}
+
+
+def furthest_column(tags) -> str:
+    """Pick the highest-rank column among a set of activity tags."""
+    best, best_rank = None, -1
+    for t in tags:
+        col = TAG_COLUMN.get(t)
+        if col and COLUMN_RANK[col] > best_rank:
+            best, best_rank = col, COLUMN_RANK[col]
+    return best or "approached"

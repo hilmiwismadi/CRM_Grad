@@ -20,6 +20,7 @@ from sync_service import sync_scraper_to_crm
 from db import DB_PATH, report_category_stats, count_total_leads, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
 from db import count_users, get_user_by_username, get_user_by_id, list_users, create_user, update_user
 from db import add_lead_state, list_lead_states, get_lead_state, update_lead_state, remove_lead_state, list_lead_activity
+from db import daily_kanban, classify_terminal
 import auth
 import constants
 
@@ -106,6 +107,9 @@ class StateUpdate(BaseModel):
     fu_datetime: Optional[str] = None
     gmeet_datetime: Optional[str] = None
     note: Optional[str] = None
+
+class ClassifyPayload(BaseModel):
+    column: str
 
 # ── Auth helpers ─────────────────────────────────────────────
 
@@ -316,6 +320,31 @@ def delete_state(state_id: int, user: dict = Depends(current_user)):
 def get_activity(lead_id: Optional[int] = None, date: Optional[str] = None,
                  user_id: Optional[int] = None, _: dict = Depends(current_user)):
     return list_lead_activity(lead_id=lead_id, date=date, user_id=user_id)
+
+@app.get("/api/sales-reports/daily")
+def get_daily_kanban(start: str, end: str, _: dict = Depends(current_user)):
+    """Per-day kanban derived from the activity log, for a weekly period."""
+    return {"columns": constants.DAILY_COLUMNS,
+            "labels": constants.DAILY_COLUMN_LABELS,
+            "days": daily_kanban(start, end)}
+
+@app.post("/api/leads/{lead_id}/classify")
+def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(current_user)):
+    """Drag-drop a lead into a column: append a logged interaction (Q3)."""
+    lead = get_lead(lead_id)
+    if not lead:
+        raise HTTPException(404, "Lead not found")
+    column = data.column
+    if column in constants.COLUMN_TAG:
+        tag = constants.COLUMN_TAG[column]
+        cond = constants.SOP_TAGS[tag]["condition"]
+        advance = constants.compute_stage_advance(lead.get("pipeline_stage"), tag)
+        state = add_lead_state(lead_id, cond, tag, user_id=user["id"], advance_stage=advance)
+        return {"ok": True, "state": state, "advanced_stage": advance}
+    elif column in constants.COLUMN_STAGE and column in ("ghosted", "deal"):
+        stage = classify_terminal(lead_id, column, user_id=user["id"])
+        return {"ok": True, "stage": stage}
+    raise HTTPException(400, "Unknown column")
 
 # ═══════════════════════════════════════════════════════════
 # REST Endpoints

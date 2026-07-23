@@ -4,6 +4,7 @@ from datetime import datetime
 from contextlib import contextmanager
 from typing import Optional, Any
 
+import constants
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -793,6 +794,46 @@ def remove_lead_state(state_id: int, *, user_id=None) -> bool:
         _insert_activity(conn, row["lead_id"], "remove_state", lead_state_id=state_id,
                          tag=row["tag"], user_id=user_id)
     return True
+
+
+def daily_kanban(start_date: str, end_date: str) -> list[dict]:
+    """Derive per-day kanban (newest day first) from the activity log for a period.
+    Each lead appears once per day, in its furthest-progress column (Q2)."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT date(a.created_at) AS day, a.lead_id, a.tag,
+                      l.event_title, l.event_organizer
+               FROM lead_activity a JOIN leads l ON l.id = a.lead_id
+               WHERE a.tag IS NOT NULL AND date(a.created_at) BETWEEN ? AND ?""",
+            (start_date, end_date),
+        ).fetchall()
+    days: dict = {}
+    for r in rows:
+        led = days.setdefault(r["day"], {}).setdefault(
+            r["lead_id"],
+            {"id": r["lead_id"], "title": r["event_title"], "organizer": r["event_organizer"], "tags": set()},
+        )
+        led["tags"].add(r["tag"])
+    out = []
+    for day in sorted(days.keys(), reverse=True):
+        cols = {c: [] for c in constants.DAILY_COLUMNS}
+        for info in days[day].values():
+            col = constants.furthest_column(info["tags"])
+            cols[col].append({"id": info["id"], "title": info["title"], "organizer": info["organizer"]})
+        out.append({"date": day, "total": len(days[day]), "columns": cols})
+    return out
+
+
+def classify_terminal(lead_id: int, column: str, user_id: Optional[int] = None) -> Optional[str]:
+    """Drag to a terminal column (ghosted/deal): set the pipeline stage + log activity."""
+    stage = constants.COLUMN_STAGE.get(column)
+    if not stage:
+        return None
+    now = datetime.now().isoformat()
+    with get_conn() as conn:
+        conn.execute("UPDATE leads SET pipeline_stage = ?, updated_at = ? WHERE id = ?", (stage, now, lead_id))
+        _insert_activity(conn, lead_id, "classify", tag=column, user_id=user_id, detail=stage)
+    return stage
 
 
 def list_lead_activity(lead_id: Optional[int] = None, date: Optional[str] = None,

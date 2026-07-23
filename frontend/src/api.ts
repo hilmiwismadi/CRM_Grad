@@ -1,4 +1,4 @@
-import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User, LeadState } from './types';
+import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User, LeadState, DailyKanbanResponse } from './types';
 
 const BASE = '/api';
 
@@ -75,6 +75,11 @@ export const api = {
   updateLeadState: (id: number, data: { fu_datetime?: string; gmeet_datetime?: string; note?: string }) =>
     post<LeadState>(`/states/${id}`, data),
   removeLeadState: (id: number) => post<{ ok: boolean }>(`/states/${id}/remove`),
+
+  getDailyKanban: (start: string, end: string) =>
+    get<DailyKanbanResponse>(`/sales-reports/daily?start=${start}&end=${end}`),
+  classifyLead: (leadId: number, column: string) =>
+    post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column }),
 
   listLeads: (tab?: string, search?: string, page?: number, perPage?: number) =>
     get<LeadsResponse>(`/leads?tab=${tab || 'all'}&search=${encodeURIComponent(search || '')}&page=${page || 1}&per_page=${perPage || 25}`),

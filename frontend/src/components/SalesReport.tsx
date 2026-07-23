@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { api } from '../api'
 import type { SalesReport, SalesSummary, Lead } from '../types'
+import DailyKanban from './DailyKanban'
 
 // Structured deal info sections (flexible bullet list per section)
 const DEAL_SECTIONS = [
@@ -577,7 +578,14 @@ export default function SalesReportPage() {
                 </div>
               </div>
 
+              {/* Daily Activity — nested per-day kanban derived from the activity log */}
+              <div className="px-5 pt-4 pb-3 border-b border-[#222d34]">
+                <div className="text-xs font-semibold text-[#8696a0] uppercase tracking-wide mb-2">🗓️ Daily Activity</div>
+                <DailyKanban start={report.period_start} end={report.period_end} />
+              </div>
+
               <div className="p-5">
+                <div className="text-xs font-semibold text-[#8696a0] uppercase tracking-wide mb-3">📇 Manual Lists (legacy)</div>
                 <div className="grid grid-cols-5 gap-4">
                   {CATEGORIES.map(cat => {
                     const items = data[cat.key] || []

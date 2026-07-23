@@ -107,6 +107,18 @@ export interface Conversation {
   unread: number;
 }
 
+export interface DailyKanbanLead { id: number; title: string; organizer: string; }
+export interface DailyKanbanDay {
+  date: string;
+  total: number;
+  columns: Record<string, DailyKanbanLead[]>;
+}
+export interface DailyKanbanResponse {
+  columns: string[];
+  labels: Record<string, string>;
+  days: DailyKanbanDay[];
+}
+
 export interface LeadState {
   id: number;
   lead_id: number;
