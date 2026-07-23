@@ -64,8 +64,8 @@ interface Props {
 
 export default function Sidebar({ leads, waReady, waCount, waState, onSync, total, onWaConnected, onSelectLead, allLeads, sidebarOpen, onToggleSidebar, onOpenLogs }: Props) {
   const [syncing, setSyncing] = useState(false)
-  const [syncOpen, setSyncOpen] = useState(true)
-  const [waOpen, setWaOpen] = useState(true)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [waOpen, setWaOpen] = useState(false)
   const [pipelineOpen, setPipelineOpen] = useState(true)
   const [findOpen, setFindOpen] = useState(true)
   const [logsOpen, setLogsOpen] = useState(false)

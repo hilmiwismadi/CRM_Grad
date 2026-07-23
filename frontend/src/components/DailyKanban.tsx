@@ -69,9 +69,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
     api.getDailyKanban(start, end)
       .then(d => {
         setData(d)
-        // ongoing week -> open all days for recap; past week -> just the newest
-        setExpanded(prev => prev.size ? prev
-          : new Set((includesToday ? d.days : d.days.slice(0, 1)).map(x => x.date)))
+        // daily breakdown starts collapsed (use Expand all / click a day to open)
       })
       .catch(() => {})
   }, [start, end, includesToday])
