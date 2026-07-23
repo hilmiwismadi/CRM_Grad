@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '../api'
-import type { DailyKanbanResponse, DailyKanbanLead } from '../types'
+import type { DailyKanbanResponse, DailyKanbanLead, Lead } from '../types'
 import InteractionLogger from './InteractionLogger'
 
 // Daily kanban columns (weekly buckets + Approached). Drag a card into a column
@@ -18,6 +18,10 @@ export default function DailyKanban({ start, end }: { start: string; end: string
   const [data, setData] = useState<DailyKanbanResponse | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [loggerLead, setLoggerLead] = useState<DailyKanbanLead | null>(null)
+  const [showAdd, setShowAdd] = useState(false)
+
+  const today = new Date().toLocaleDateString('en-CA')  // YYYY-MM-DD (local)
+  const includesToday = start <= today && today <= end
 
   const load = useCallback(() => {
     api.getDailyKanban(start, end)
@@ -38,13 +42,31 @@ export default function DailyKanban({ start, end }: { start: string; end: string
     try { await api.classifyLead(leadId, column) } finally { load() }
   }
 
-  if (!data) return null
-  if (data.days.length === 0) {
-    return <div className="text-xs text-[#667781] italic px-1 py-2">No daily activity logged in this period yet. Log interactions on a lead and they appear here per day.</div>
+  // Add a lead into today's kanban (defaults to Approached; drag/log to move it).
+  async function addLead(leadId: number) {
+    await api.classifyLead(leadId, 'approached')
+    setShowAdd(false); load()
   }
+
+  if (!data) return null
 
   return (
     <div className="space-y-2">
+      {includesToday && (
+        <div className="flex justify-end">
+          <button onClick={() => setShowAdd(true)}
+            className="px-3 py-1 rounded-lg bg-[#00a884] text-white text-xs font-semibold hover:bg-[#06cf9c] transition-colors">
+            + Add Lead to Today
+          </button>
+        </div>
+      )}
+
+      {data.days.length === 0 && (
+        <div className="text-xs text-[#667781] italic px-1 py-2">
+          No daily activity logged in this period yet. {includesToday ? 'Use “+ Add Lead to Today”, or log interactions on a lead.' : 'Log interactions on a lead and they appear here per day.'}
+        </div>
+      )}
+
       {data.days.map(day => {
         const isOpen = expanded.has(day.date)
         return (
@@ -106,6 +128,9 @@ export default function DailyKanban({ start, end }: { start: string; end: string
         )
       })}
 
+      {/* add-lead modal */}
+      {showAdd && <AddLeadModal onClose={() => setShowAdd(false)} onAdd={addLead} />}
+
       {/* interaction logger modal */}
       {loggerLead && (
         <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4"
@@ -121,6 +146,87 @@ export default function DailyKanban({ start, end }: { start: string; end: string
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+// Add a lead to today's kanban: pick an existing lead (searchable) or create one manually.
+function AddLeadModal({ onClose, onAdd }: { onClose: () => void; onAdd: (leadId: number) => void }) {
+  const [mode, setMode] = useState<'db' | 'manual'>('db')
+  const [search, setSearch] = useState('')
+  const [results, setResults] = useState<Lead[]>([])
+  const [manualName, setManualName] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (mode !== 'db') return
+    let alive = true
+    const t = setTimeout(() => {
+      api.listLeads('all', search, 1, 20).then(r => { if (alive) setResults(r.leads) }).catch(() => {})
+    }, 200)
+    return () => { alive = false; clearTimeout(t) }
+  }, [search, mode])
+
+  async function createManual() {
+    if (!manualName.trim() || busy) return
+    setBusy(true)
+    try {
+      const lead = await api.createLead({ event_title: manualName.trim() })
+      onAdd(lead.id)
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-[#1f2c33] rounded-xl p-5 w-[520px] max-w-[95vw] max-h-[80vh] flex flex-col border border-[#222d34]"
+        onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-bold text-[#e9edef]">+ Add Lead to Today (Approached)</h3>
+          <button onClick={onClose} className="text-[#8696a0] hover:text-[#e9edef] text-xs">Close</button>
+        </div>
+
+        <div className="flex gap-1 mb-3">
+          <button onClick={() => setMode('db')}
+            className={`px-3 py-1 rounded text-xs font-medium ${mode === 'db' ? 'bg-[#00a884] text-white' : 'text-[#8696a0] hover:bg-[#202c33]'}`}>
+            🔎 From Database
+          </button>
+          <button onClick={() => setMode('manual')}
+            className={`px-3 py-1 rounded text-xs font-medium ${mode === 'manual' ? 'bg-[#00a884] text-white' : 'text-[#8696a0] hover:bg-[#202c33]'}`}>
+            ✍️ Manual
+          </button>
+        </div>
+
+        {mode === 'db' ? (
+          <>
+            <input autoFocus value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Search leads by name / organizer / phone…"
+              className="w-full mb-2 px-3 py-2 rounded-lg bg-[#202c33] text-[#e9edef] text-sm outline-none" />
+            <div className="overflow-y-auto flex-1 space-y-1">
+              {results.map(l => (
+                <button key={l.id} onClick={() => onAdd(l.id)}
+                  className="w-full text-left px-3 py-2 rounded-lg bg-[#0b141a] hover:bg-[#202c33] border border-[#222d34] hover:border-[#00a884] text-sm text-[#d1d7db]">
+                  <div className="font-medium">{l.event_title}</div>
+                  <div className="text-[11px] text-[#8696a0]">{l.event_organizer || '—'} · {l.current_phone || 'no phone'} · {l.pipeline_stage?.replace(/_/g, ' ')}</div>
+                </button>
+              ))}
+              {results.length === 0 && <div className="text-xs text-[#667781] italic px-1 py-2">No matching leads.</div>}
+            </div>
+          </>
+        ) : (
+          <>
+            <label className="text-[11px] text-[#8696a0] block mb-1">EO / Event name</label>
+            <input autoFocus value={manualName} onChange={e => setManualName(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && createManual()}
+              placeholder="e.g. SMA XYZ Festival"
+              className="w-full mb-2 px-3 py-2 rounded-lg bg-[#202c33] text-[#e9edef] text-sm outline-none" />
+            <div className="text-[10px] text-[#667781] mb-3">Other attributes (phone, contacts, deal info) can be filled in later from the lead.</div>
+            <button onClick={createManual} disabled={!manualName.trim() || busy}
+              className="px-4 py-2 rounded-lg bg-[#00a884] text-white text-sm font-semibold hover:bg-[#06cf9c] disabled:opacity-50">
+              {busy ? 'Creating…' : 'Create & Add to Today'}
+            </button>
+          </>
+        )}
+      </div>
     </div>
   )
 }

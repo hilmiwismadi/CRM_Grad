@@ -730,17 +730,36 @@ def _insert_activity(conn, lead_id: int, action: str, *, lead_state_id=None,
 def add_lead_state(lead_id: int, condition: str, tag: str, *, user_id=None,
                    contact_node_id=None, fu_datetime=None, gmeet_datetime=None,
                    note=None, advance_stage: Optional[str] = None) -> dict:
-    """Stack a state on a lead + write the activity row (+ optional monotonic stage advance),
-    all in one transaction. This is the single write path for interactions."""
+    """Add/refresh a state on a lead + write the activity row (+ optional monotonic
+    stage advance), in one transaction. Each tag exists at most ONCE per lead (active):
+    re-adding an existing tag reuses the chip but still logs an activity event (so the
+    daily kanban can re-place the card). This is the single write path for interactions."""
     now = datetime.now().isoformat()
     with get_conn() as conn:
-        cur = conn.execute(
-            """INSERT INTO lead_states
-               (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note),
-        )
-        state_id = cur.lastrowid
+        existing = conn.execute(
+            "SELECT * FROM lead_states WHERE lead_id = ? AND tag = ? AND is_active = 1 LIMIT 1",
+            (lead_id, tag),
+        ).fetchone()
+        if existing:
+            state_id = existing["id"]
+            if fu_datetime or gmeet_datetime or note:
+                conn.execute(
+                    """UPDATE lead_states SET
+                         fu_datetime = COALESCE(?, fu_datetime),
+                         gmeet_datetime = COALESCE(?, gmeet_datetime),
+                         note = COALESCE(?, note),
+                         updated_at = ? WHERE id = ?""",
+                    (fu_datetime, gmeet_datetime, note, now, state_id),
+                )
+        else:
+            cur = conn.execute(
+                """INSERT INTO lead_states
+                   (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (lead_id, condition, tag, contact_node_id, user_id, fu_datetime, gmeet_datetime, note),
+            )
+            state_id = cur.lastrowid
+        # Always log the interaction event (drives the daily kanban's latest-wins placement).
         _insert_activity(conn, lead_id, "add_state", lead_state_id=state_id, condition=condition,
                          tag=tag, contact_node_id=contact_node_id, user_id=user_id, detail=note)
         if advance_stage:
@@ -798,27 +817,29 @@ def remove_lead_state(state_id: int, *, user_id=None) -> bool:
 
 def daily_kanban(start_date: str, end_date: str) -> list[dict]:
     """Derive per-day kanban (newest day first) from the activity log for a period.
-    Each lead appears once per day, in its furthest-progress column (Q2)."""
+    Each lead appears once per day, in the column of its LATEST tag that day, so a
+    drag re-classifies freely in either direction (fix: client changed mind / mistake)."""
     with get_conn() as conn:
         rows = conn.execute(
             """SELECT date(a.created_at) AS day, a.lead_id, a.tag,
                       l.event_title, l.event_organizer
                FROM lead_activity a JOIN leads l ON l.id = a.lead_id
-               WHERE a.tag IS NOT NULL AND date(a.created_at) BETWEEN ? AND ?""",
+               WHERE a.tag IS NOT NULL AND date(a.created_at) BETWEEN ? AND ?
+               ORDER BY a.created_at ASC, a.id ASC""",
             (start_date, end_date),
         ).fetchall()
     days: dict = {}
     for r in rows:
-        led = days.setdefault(r["day"], {}).setdefault(
-            r["lead_id"],
-            {"id": r["lead_id"], "title": r["event_title"], "organizer": r["event_organizer"], "tags": set()},
-        )
-        led["tags"].add(r["tag"])
+        # overwrite -> the last (most recent) tag for a lead that day wins
+        days.setdefault(r["day"], {})[r["lead_id"]] = {
+            "id": r["lead_id"], "title": r["event_title"],
+            "organizer": r["event_organizer"], "tag": r["tag"],
+        }
     out = []
     for day in sorted(days.keys(), reverse=True):
         cols = {c: [] for c in constants.DAILY_COLUMNS}
         for info in days[day].values():
-            col = constants.furthest_column(info["tags"])
+            col = constants.TAG_COLUMN.get(info["tag"], "approached")
             cols[col].append({"id": info["id"], "title": info["title"], "organizer": info["organizer"]})
         out.append({"date": day, "total": len(days[day]), "columns": cols})
     return out

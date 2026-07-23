@@ -37,7 +37,9 @@ export default function InteractionLogger({
         fu_datetime: fu || null, gmeet_datetime: gmeet || null,
         note: logNote || null,
       })
-      setStates(prev => [res.state, ...prev])
+      setStates(prev => prev.some(s => s.id === res.state.id)
+        ? prev.map(s => s.id === res.state.id ? res.state : s)   // tag already present -> refresh, no dup
+        : [res.state, ...prev])
       if (res.advanced_stage) onStageAdvance?.(res.advanced_stage)
       setPendingTag(null); setDt(''); setLogNote('')
       onChanged?.()

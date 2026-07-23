@@ -359,6 +359,7 @@ def create_lead_manual(data: LeadCreate):
         "current_name": data.current_name,
         "location": data.location,
         "notes": data.notes,
+        "source": "manual",
     })
     # Auto-add as contact node so user can switch back to it
     if data.current_phone:
