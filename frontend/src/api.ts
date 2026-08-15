@@ -1,4 +1,4 @@
-import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, User, LeadState, DailyKanbanResponse, ActivityRow } from './types';
+import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, SalesAnalytics, User, LeadState, DailyKanbanResponse, ActivityRow } from './types';
 
 const BASE = '/api';
 
@@ -79,8 +79,8 @@ export const api = {
 
   getDailyKanban: (start: string, end: string) =>
     get<DailyKanbanResponse>(`/sales-reports/daily?start=${start}&end=${end}`),
-  classifyLead: (leadId: number, column: string, atDate?: string) =>
-    post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column, at_date: atDate }),
+  classifyLead: (leadId: number, column: string, atDate?: string, reasons?: string[]) =>
+    post<{ ok: boolean }>(`/leads/${leadId}/classify`, { column, at_date: atDate, reasons }),
   addToBoard: (leadId: number, date: string, source: 'database' | 'manual') =>
     post<{ ok: boolean }>(`/leads/${leadId}/add-to-board`, { date, source }),
   removeLeadFromDay: (leadId: number, date: string) =>
@@ -160,6 +160,15 @@ export const api = {
   }>('/logs'),
 
   getSalesSummary: () => get<SalesSummary>('/sales-reports/summary'),
+
+  getSalesAnalytics: () => get<SalesAnalytics>('/sales-reports/analytics'),
+
+  updateRejectReasons: (leadId: number, reasons: string[]) =>
+    post<{ ok: boolean }>(`/leads/${leadId}/reject-reason`, { reasons }),
+
+  getRejectionReasons: () => get<{ reasons: string[] }>('/settings/rejection-reasons'),
+  updateRejectionReasons: (reasons: string[]) =>
+    post<{ reasons: string[] }>('/settings/rejection-reasons', { reasons }),
 
   listSalesReports: () => get<SalesReport[]>('/sales-reports'),
 

@@ -11,6 +11,8 @@ import LeadsTable from './components/LeadsTable'
 import TemplateManager from './components/TemplateManager'
 import SalesReportPage from './components/SalesReport'
 import ActivityHistory from './components/ActivityHistory'
+import ConversionAnalytics from './components/ConversionAnalytics'
+import TeatherEvents from './components/TeatherEvents'
 import { api, getToken } from './api'
 import type { Lead, Chat, Template, ContactNode, User } from './types'
 
@@ -21,6 +23,8 @@ const PAGE_ROUTES: Record<string, string> = {
   '/templates': 'templates',
   '/salesreport': 'sales',
   '/salesreport/history': 'history',
+  '/salesreport/analytics': 'analytics',
+  '/teather': 'teather',
 }
 
 function getPageFromPath(): string {
@@ -35,6 +39,8 @@ function navigateTo(page: string) {
     templates: '/templates',
     sales: '/salesreport',
     history: '/salesreport/history',
+    analytics: '/salesreport/analytics',
+    teather: '/teather',
   }
   const url = routeMap[page] || '/'
   window.history.pushState({ page }, '', url)
@@ -59,6 +65,9 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
   const [loading, setLoading] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
+  // Mobile (<lg) shows either the conversation list OR the chat pane, never both.
+  // Desktop ignores this flag and always renders the split view.
+  const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState<string>(getPageFromPath)
   const [tableLeads, setTableLeads] = useState<Lead[]>([])
   const [tableLoading, setTableLoading] = useState(false)
@@ -67,6 +76,11 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
   const [tableDateFrom, setTableDateFrom] = useState('')
   const [tableDateTo, setTableDateTo] = useState('')
   const chatRef = useRef<HTMLDivElement>(null)
+  // Stable refs — declared here (React hooks must be top-level) but assigned
+  // after loadLeads is defined below so the initial value is available.
+  const selectedRef = useRef<any>(null)
+  const loadLeadsRef = useRef<any>(null)
+  const deepLinkHandledRef = useRef(false)
 
   const loadLeads = useCallback(async (pageNum: number = 1, append: boolean = false) => {
     try {
@@ -137,43 +151,81 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
   // to backend:8603). Connecting directly to backend:8603 would fail because
   // port 8603 is bound to 127.0.0.1 only and not exposed via ufw. Going
   // through nginx also lets nginx handle TLS termination when HTTPS is added.
+  // ── WebSocket with reconnect backoff ──
+  // Previously the effect depended on [selected, loadLeads], causing the WS
+  // to be destroyed and recreated on every re-render (the "WebSocket closed
+  // before connection established" + "WS disconnected" infinite loop).
+  // Now uses stable refs + empty deps — connects once and stays connected.
   const wsRef = useRef<WebSocket | null>(null)
+  const wsRetriesRef = useRef(0)
+  const wsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   useEffect(() => {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const wsUrl = `${proto}://${location.host}/ws/incoming?token=${encodeURIComponent(getToken() || '')}`
-    let ws: WebSocket
-    try {
-      ws = new WebSocket(wsUrl)
-    } catch (e) {
-      console.error('WS connect failed:', e)
-      return
+
+    const scheduleReconnect = () => {
+      if (wsTimerRef.current) clearTimeout(wsTimerRef.current)
+      if (wsRetriesRef.current >= 3) {
+        console.warn('WS: max retries reached — refresh page to reconnect')
+        return
+      }
+      const delay = Math.min(1000 * Math.pow(2, wsRetriesRef.current), 8000)
+      wsRetriesRef.current++
+      console.warn('WS: reconnect ' + wsRetriesRef.current + '/3 in ' + delay + 'ms')
+      wsTimerRef.current = setTimeout(connect, delay)
     }
-    wsRef.current = ws
-    ws.onmessage = (ev) => {
-      let data: any
-      try { data = JSON.parse(ev.data) } catch { return }
-      if (data.type === 'ping') return // keep-alive heartbeat, ignore
-      if (data.type === 'incoming' && data.chat) {
-        // Refresh leads list (last_contact / unread counts may change)
-        loadLeads(1, false)
-        // If the message is for the currently-open lead, append it to chat view
-        if (selected && data.lead_id === selected.id) {
-          setChats(prev => {
-            // De-dup by chat id in case poll already inserted (race safety)
-            if (prev.some(c => c.id === data.chat.id)) return prev
-            return [...prev, data.chat as Chat]
-          })
-          setTimeout(() => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }), 50)
+
+    const connect = () => {
+      let ws: WebSocket
+      try {
+        ws = new WebSocket(wsUrl)
+      } catch (e) {
+        console.error('WS connect failed:', e)
+        scheduleReconnect()
+        return
+      }
+      wsRef.current = ws
+
+      ws.onopen = () => {
+        wsRetriesRef.current = 0 // reset backoff on successful connect
+      }
+
+      ws.onmessage = (ev) => {
+        let data: any
+        try { data = JSON.parse(ev.data) } catch { return }
+        if (data.type === 'ping') return // keep-alive heartbeat, ignore
+        if (data.type === 'incoming' && data.chat) {
+          loadLeadsRef.current?.(1, false)
+          const cur = selectedRef.current
+          if (cur && data.lead_id === cur.id) {
+            setChats(prev => {
+              if (prev.some(c => c.id === data.chat.id)) return prev
+              return [...prev, data.chat as Chat]
+            })
+            setTimeout(() => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' }), 50)
+          }
         }
       }
+
+      ws.onerror = () => {} // handled by onclose
+      ws.onclose = () => {
+        wsRef.current = null
+        scheduleReconnect()
+      }
     }
-    ws.onerror = (e) => console.error('WS error:', e)
-    ws.onclose = () => console.warn('WS disconnected — refresh page to reconnect')
-    return () => { ws.close(); wsRef.current = null }
-  }, [selected, loadLeads])
+
+    connect()
+
+    return () => {
+      if (wsTimerRef.current) clearTimeout(wsTimerRef.current)
+      if (wsRef.current) { wsRef.current.close(); wsRef.current = null }
+    }
+  }, []) // empty deps — run once, stay connected
 
   const selectLead = useCallback(async (lead: Lead) => {
     setSelected(lead)
+    setMobileChatOpen(true)
     const [ch, cn] = await Promise.all([
       api.listChats(lead.id, lead.current_phone || undefined),
       api.listContactNodes(lead.id),
@@ -184,6 +236,38 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
       chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' })
     }, 100)
   }, [])
+
+  // Deep-link: opened as /?contact_phone=...&event_title=...&organizer=...&contact_name=...
+  // (e.g. from the Teather events table's "chat this contact" button, opened in a new tab).
+  // Finds an existing lead with that phone or creates one — same as AddLeadForm — then opens its chat.
+  useEffect(() => {
+    if (currentPage !== 'chat') return
+    if (deepLinkHandledRef.current) return
+    const params = new URLSearchParams(window.location.search)
+    const phone = params.get('contact_phone')
+    if (!phone) return
+    if (allLeads.length === 0) return // wait for allLeads to load before matching
+
+    deepLinkHandledRef.current = true
+    const normalizedPhone = phone.replace(/\D/g, '')
+    const existing = allLeads.find(l => (l.current_phone || '').replace(/\D/g, '') === normalizedPhone)
+
+    ;(async () => {
+      let lead: Lead = existing as Lead
+      if (!existing) {
+        lead = await api.createLead({
+          event_title: params.get('event_title') || 'Untitled',
+          current_phone: phone,
+          current_name: params.get('contact_name') || undefined,
+          event_organizer: params.get('organizer') || undefined,
+        })
+        setAllLeads(prev => [...prev, lead])
+        loadLeads(1, false)
+      }
+      window.history.replaceState({}, '', '/')
+      await selectLead(lead)
+    })()
+  }, [currentPage, allLeads, loadLeads, selectLead])
 
   const handleSend = useCallback(async (message: string, isLlm: boolean, templateId?: string, pdfUrl?: string) => {
     if (!selected) return
@@ -248,13 +332,13 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
   }, [])
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-[#0b141a]">
-      <Topbar waReady={waReady} waCount={waCount} totalLeads={totalLeads} page={currentPage} onPageChange={(p) => { setCurrentPage(p); navigateTo(p) }} user={user} onLogout={onLogout} />
+    <div className="flex flex-col h-dvh overflow-hidden bg-[#0b141a]">
+      <Topbar waReady={waReady} waCount={waCount} totalLeads={totalLeads} page={currentPage} onPageChange={(p) => { setCurrentPage(p); navigateTo(p); setMobileChatOpen(false) }} user={user} onLogout={onLogout} />
 
       <div className="flex flex-1 overflow-hidden">
         {currentPage === 'chat' && (
           <>
-            <div className="w-[380px] flex-shrink-0 border-r border-[#222d34] flex flex-col bg-[#0b141a]">
+            <div className={`w-full lg:w-[380px] flex-shrink-0 border-r border-[#222d34] flex-col bg-[#0b141a] ${mobileChatOpen ? 'hidden lg:flex' : 'flex'}`}>
               <ConversationList
                 tab={tab} onTabChange={(t) => { setTab(t); setPage(1) }}
                 search={search} onSearchChange={setSearch}
@@ -265,7 +349,7 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
               />
             </div>
 
-            <div className={`flex-1 flex flex-col bg-[#0b141a] overflow-hidden min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
+            <div className={`flex-1 flex-col bg-[#0b141a] overflow-hidden min-w-0 transition-all duration-200 ${sidebarOpen ? 'lg:pr-64' : 'pr-0'} ${mobileChatOpen ? 'flex' : 'hidden lg:flex'}`}>
               {!selected && <EmptyState />}
 
               {selected && (
@@ -274,6 +358,7 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
                     lead={selected}
                     chats={chats}
                     chatRef={chatRef}
+                    onBack={() => setMobileChatOpen(false)}
                   />
 
                   <Composer
@@ -301,7 +386,7 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
         )}
 
         {currentPage === 'table' && (
-          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'lg:pr-64' : 'pr-0'}`}>
             <LeadsTable
               leads={tableLeads}
               loading={tableLoading}
@@ -321,20 +406,35 @@ export default function App({ user, onLogout }: { user?: User | null; onLogout?:
         )}
 
         {currentPage === 'templates' && (
-          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'lg:pr-64' : 'pr-0'}`}>
             <TemplateManager />
           </div>
         )}
 
         {currentPage === 'sales' && (
-          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
-            <SalesReportPage onOpenHistory={() => { setCurrentPage('history'); navigateTo('history') }} />
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'lg:pr-64' : 'pr-0'}`}>
+            <SalesReportPage
+              onOpenHistory={() => { setCurrentPage('history'); navigateTo('history') }}
+              onOpenAnalytics={() => { setCurrentPage('analytics'); navigateTo('analytics') }}
+            />
           </div>
         )}
 
         {currentPage === 'history' && (
-          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'pr-64' : 'pr-0'}`}>
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'lg:pr-64' : 'pr-0'}`}>
             <ActivityHistory onBack={() => { setCurrentPage('sales'); navigateTo('sales') }} />
+          </div>
+        )}
+
+        {currentPage === 'analytics' && (
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'lg:pr-64' : 'pr-0'}`}>
+            <ConversionAnalytics onBack={() => { setCurrentPage('sales'); navigateTo('sales') }} />
+          </div>
+        )}
+
+        {currentPage === 'teather' && (
+          <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarOpen ? 'lg:pr-64' : 'pr-0'}`}>
+            <TeatherEvents />
           </div>
         )}
       </div>

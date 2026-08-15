@@ -46,13 +46,13 @@ export default function ActivityHistory({ onBack }: { onBack: () => void }) {
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-[#0b141a]">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-[#222d34]">
-        <div className="flex items-center gap-3">
+      <div className="flex items-center justify-between flex-wrap gap-2 px-3 sm:px-6 py-3 sm:py-4 border-b border-[#222d34]">
+        <div className="flex items-center gap-3 min-w-0">
           <button onClick={onBack}
             className="text-sm text-[#8696a0] hover:text-[#e9edef]">← Sales Report</button>
-          <h1 className="text-xl font-bold text-[#e9edef]">🕓 Activity History</h1>
+          <h1 className="text-base sm:text-xl font-bold text-[#e9edef]">🕓 Activity History</h1>
         </div>
-        <div className="flex items-center gap-2 text-sm">
+        <div className="flex items-center gap-2 text-sm flex-wrap">
           <input type="date" value={date} onChange={e => setDate(e.target.value)}
             className="bg-[#2a3942] text-[#e9edef] rounded-lg px-3 py-1.5 border border-[#222d34] text-sm" />
           {date && <button onClick={() => setDate('')} className="text-xs text-[#8696a0] hover:text-[#e9edef]">clear</button>}
@@ -64,10 +64,10 @@ export default function ActivityHistory({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-4">
+      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
         <div className="text-xs text-[#8696a0] mb-2">{filtered.length} entries</div>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-wide text-[#8696a0] border-b border-[#222d34]">
                 <th className="py-2 pr-4 font-semibold">When</th>

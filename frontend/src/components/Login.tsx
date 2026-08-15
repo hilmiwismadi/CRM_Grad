@@ -23,9 +23,9 @@ export default function Login({ onLoggedIn }: { onLoggedIn: (user: User) => void
   }
 
   return (
-    <div className="h-screen flex items-center justify-center bg-[#0b141a]">
+    <div className="h-dvh flex items-center justify-center bg-[#0b141a] px-4">
       <form onSubmit={submit}
-        className="w-[360px] bg-[#111b21] border border-[#222d34] rounded-2xl p-8 shadow-2xl">
+        className="w-full max-w-[360px] bg-[#111b21] border border-[#222d34] rounded-2xl p-6 sm:p-8 shadow-2xl">
         <div className="text-center mb-6">
           <div className="text-3xl mb-2">📊</div>
           <h1 className="text-xl font-bold text-[#e9edef]">Roetix CRM</h1>

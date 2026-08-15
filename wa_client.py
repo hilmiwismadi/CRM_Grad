@@ -45,6 +45,7 @@ def send_wa_message(phone_number: str, message: str, file_url: str = "") -> dict
                     "error": body.get("detail") or body.get("error") or f"HTTP {resp.status_code}",
                     "ack": body.get("ack"),
                     "messageId": body.get("messageId"),
+                    "lid": body.get("lid"),
                 }
             return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
 
@@ -58,14 +59,18 @@ def send_wa_message(phone_number: str, message: str, file_url: str = "") -> dict
                 "error": body.get("detail") or body.get("error") or "WhatsApp delivery failed",
                 "ack": body.get("ack"),
                 "messageId": body.get("messageId"),
+                "lid": body.get("lid"),
             }
-        # Genuine success — also surface ack for logging/tracing if present.
+        # Genuine success — also surface ack + lid for logging/tracing if present.
+        # lid (Linked Device ID) lets the CRM persist LID<->lead mapping at
+        # send-time so incoming replies can be matched deterministically.
         if isinstance(body, dict):
             return {
                 "success": True,
                 "ack": body.get("ack"),
                 "messageId": body.get("messageId"),
                 "detail": body.get("detail"),
+                "lid": body.get("lid"),
             }
         return body
     except requests.ConnectionError:

@@ -63,7 +63,7 @@ export default function InteractionLogger({
   }
 
   return (
-    <div className="border border-[#222d34] rounded-lg p-3 bg-[#0b141a]">
+    <div className="border border-[#222d34] rounded-lg p-2 sm:p-3 bg-[#0b141a]">
       <div className="flex items-center justify-between mb-2">
         <div className="text-xs font-semibold text-[#e9edef]">🗂️ Log Interaction</div>
         <div className="text-[10px] text-[#667781]">{activeLabel || (activeContactId ? '' : 'no active contact')}</div>
@@ -82,7 +82,7 @@ export default function InteractionLogger({
         </div>
       )}
 
-      <div className="flex gap-1 mb-2">
+      <div className="flex gap-1 mb-2 flex-wrap">
         {SOP_CONDITIONS.map(c => (
           <button key={c.code} onClick={() => { setCondition(c.code); setPendingTag(null) }}
             className={`px-2 py-1 rounded text-[10px] font-medium transition-colors ${condition === c.code ? 'bg-[#2a3942] text-[#e9edef]' : 'text-[#8696a0] hover:bg-[#202c33]'}`}>

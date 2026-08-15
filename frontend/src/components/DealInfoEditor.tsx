@@ -38,7 +38,7 @@ export default function DealInfoEditor({ lead, showLeadInfo = false, onSaved }: 
       {showLeadInfo && (
         <div className="mb-3 bg-[#161f25] border border-[#222d34] rounded-lg p-3">
           <div className="text-[11px] uppercase tracking-wide text-[#8696a0] font-semibold mb-2">Lead Info</div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
             {infoRows.map(row => (
               <div key={row.label} className="flex gap-2">
                 <span className="text-[#8696a0] w-20 shrink-0">{row.label}</span>
@@ -54,9 +54,9 @@ export default function DealInfoEditor({ lead, showLeadInfo = false, onSaved }: 
           </div>
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {DEAL_SECTIONS.map(s => (
-          <div key={s.key} className={s.key === 'bottleneck' ? 'col-span-2' : ''}>
+          <div key={s.key} className={s.key === 'bottleneck' ? 'sm:col-span-2' : ''}>
             <label className="text-xs text-[#8696a0] font-semibold block mb-1">{s.label}</label>
             <textarea
               value={text[s.key] || ''}
@@ -67,7 +67,7 @@ export default function DealInfoEditor({ lead, showLeadInfo = false, onSaved }: 
           </div>
         ))}
       </div>
-      <div className="flex items-center justify-between mt-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap mt-2">
         <span className="text-[10px] text-[#667781]">💡 One bullet per line.</span>
         <button onClick={handleSave} disabled={saving}
           className="px-4 py-1.5 bg-[#00a884] text-white rounded-lg text-xs font-semibold hover:bg-[#06cf9c] disabled:opacity-50">

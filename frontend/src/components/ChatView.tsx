@@ -7,33 +7,39 @@ interface Props {
   lead: Lead
   chats: Chat[]
   chatRef: RefObject<HTMLDivElement | null>
+  onBack?: () => void
 }
 
-export default function ChatView({ lead, chats, chatRef }: Props) {
+export default function ChatView({ lead, chats, chatRef, onBack }: Props) {
   let currentDate = ''
 
   return (
     <>
-      <div className="flex items-center gap-3 px-4 py-3 bg-[#111b21] border-b border-[#222d34] shrink-0">
-        <div className="w-9 h-9 rounded-full flex items-center justify-center text-sm bg-amber-900/20">
+      <div className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 py-3 bg-[#111b21] border-b border-[#222d34] shrink-0">
+        {/* Back to conversation list — mobile only (desktop shows both panes) */}
+        <button onClick={onBack} aria-label="Back to conversations"
+          className="lg:hidden w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] text-lg leading-none">
+          ‹
+        </button>
+        <div className="w-9 h-9 rounded-full flex items-center justify-center text-sm bg-amber-900/20 shrink-0">
           {STAGE_EMOJI[lead.pipeline_stage] || '📌'}
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-[15px] font-medium text-[#e9edef] truncate">
             {lead.current_name ? `${lead.current_name} · ${lead.event_title}` : lead.event_title}
           </div>
-          <div className="text-xs text-[#8696a0]">
+          <div className="text-xs text-[#8696a0] truncate">
             📱 {lead.current_phone || '—'}{lead.current_name ? '' : ` — ${lead.event_organizer || ''}`}
           </div>
         </div>
-        <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-amber-900/20 text-amber-400 shrink-0">
+        <span className="hidden sm:inline text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-amber-900/20 text-amber-400 shrink-0">
           {lead.pipeline_stage.replace(/_/g, ' ')}
         </span>
       </div>
 
       <div
         ref={chatRef}
-        className="flex-1 overflow-y-auto px-8 py-4 min-h-0"
+        className="flex-1 overflow-y-auto px-3 sm:px-8 py-4 min-h-0"
         style={{ display: 'flex', flexDirection: 'column' }}
       >
         {chats.length === 0 && (
@@ -75,7 +81,7 @@ export default function ChatView({ lead, chats, chatRef }: Props) {
               )}
 
               <div className={`flex ${chat.is_outgoing ? 'justify-end' : 'justify-start'} mb-1`}>
-                <div className={`max-w-[70%]`}>
+                <div className="max-w-[85%] sm:max-w-[70%]">
                   {(() => {
                     const pdfIdx = chat.message.indexOf('\n\n📎 ')
                     const textPart = pdfIdx >= 0 ? chat.message.slice(0, pdfIdx) : chat.message

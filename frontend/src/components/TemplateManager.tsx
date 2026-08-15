@@ -123,13 +123,13 @@ export default function TemplateManager() {
     <div className="flex-1 overflow-auto bg-[#0b141a]">
       {/* Toast notification */}
       {toast && (
-        <div className="fixed top-4 right-4 z-50 bg-[#233138] border border-[#374248] rounded-lg px-4 py-2 shadow-xl text-sm text-[#e9edef]">
+        <div className="fixed top-3 right-3 left-3 sm:left-auto z-50 bg-[#233138] border border-[#374248] rounded-lg px-4 py-2 shadow-xl text-sm text-[#e9edef]">
           {toast}
         </div>
       )}
 
-      <div className="max-w-5xl mx-auto p-6 space-y-8">
-        <div className="flex items-center justify-between">
+      <div className="max-w-5xl mx-auto p-3 sm:p-6 space-y-8">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h1 className="text-xl font-bold text-[#e9edef]">📝 Chat Templates</h1>
             <p className="text-xs text-[#667781] mt-1">
@@ -137,7 +137,7 @@ export default function TemplateManager() {
             </p>
           </div>
           <button onClick={() => setAddOpen(true)}
-            className="px-4 py-2 rounded-lg bg-[#00a884] text-white text-xs font-semibold hover:bg-[#06cf9c] transition-all shadow-sm flex items-center gap-1.5">
+            className="px-4 py-2 rounded-lg bg-[#00a884] text-white text-xs font-semibold hover:bg-[#06cf9c] transition-all shadow-sm flex items-center gap-1.5 shrink-0 whitespace-nowrap">
             ➕ Add Template
           </button>
         </div>
@@ -156,9 +156,9 @@ export default function TemplateManager() {
 
             <div className="space-y-3">
               {group.items.map(tpl => (
-                <div key={tpl.id} className="bg-[#111b21] border border-[#222d34] rounded-xl p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
+                <div key={tpl.id} className="bg-[#111b21] border border-[#222d34] rounded-xl p-3 sm:p-4">
+                  <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
                       <span className="text-sm font-semibold text-[#e9edef]">{tpl.name}</span>
                       {tpl.variables && (
                         <span className="text-[10px] text-[#8696a0] bg-[#202c33] px-2 py-0.5 rounded">
@@ -201,7 +201,7 @@ export default function TemplateManager() {
                     {/* PDF Attachment */}
                     <div className="pt-1">
                       <label className="text-[10px] text-[#667781] uppercase tracking-wider font-semibold block mb-1">📎 PDF Attachment</label>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         {tpl.pdf_path ? (
                           <div className="flex items-center gap-2 bg-[#202c33] rounded-lg px-3 py-1.5 text-xs">
                             <span className="text-[#00a884]">📄</span>
@@ -243,7 +243,7 @@ export default function TemplateManager() {
         <>
           <div className="fixed inset-0 z-40 bg-black/50" onClick={() => setAddOpen(false)} />
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="bg-[#111b21] border border-[#222d34] rounded-xl shadow-2xl w-full max-w-lg p-6" onClick={e => e.stopPropagation()}>
+            <div className="bg-[#111b21] border border-[#222d34] rounded-xl shadow-2xl w-full max-w-lg p-4 sm:p-6 max-h-[88dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <h2 className="text-base font-bold text-[#e9edef] mb-4">➕ Add New Template</h2>
 
               <div className="space-y-3">

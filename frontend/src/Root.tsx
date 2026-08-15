@@ -28,7 +28,7 @@ export default function Root() {
 
   if (checking) {
     return (
-      <div className="h-screen flex items-center justify-center bg-[#0b141a] text-[#8696a0] text-sm">
+      <div className="h-dvh flex items-center justify-center bg-[#0b141a] text-[#8696a0] text-sm">
         Loading…
       </div>
     )

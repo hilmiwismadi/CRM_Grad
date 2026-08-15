@@ -4,6 +4,7 @@ import type { DailyKanbanResponse, DailyKanbanLead, Lead } from '../types'
 import InteractionLogger from './InteractionLogger'
 import DealInfoEditor from './DealInfoEditor'
 import { TAG_LABEL } from '../sopTags'
+import ReasonPicker from './ReasonPicker'
 
 const tagLabel = (t?: string | null) =>
   t ? (TAG_LABEL[t] || ({ ghosted: 'Ghosted', deal: 'Deal', rejected: 'Rejected' } as Record<string, string>)[t] || t) : '—'
@@ -26,6 +27,11 @@ const TAG_META: Record<string, { icon: string; cls: string }> = {
 const tipFor = (t?: string | null) =>
   (t && TAG_META[t]) || { icon: '🗂️', cls: 'bg-[#2a3942] text-[#e9edef] border-[#3e4a52]' }
 
+// Touch devices fire mouseenter on tap and never fire mouseleave, which leaves
+// the hover tooltip stuck on screen. Only show it on real hover-capable pointers.
+const canHover = () =>
+  typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches
+
 // Daily kanban columns (weekly buckets + Approached). Drag a card into a column
 // to log an interaction; click a card to open the interaction logger.
 const COLS = [
@@ -46,6 +52,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [loggerTarget, setLoggerTarget] = useState<{ lead: DailyKanbanLead; date: string } | null>(null)
   const [addDate, setAddDate] = useState<string | null>(null)
+  const [rejectPrompt, setRejectPrompt] = useState<{ leadId: number; date: string } | null>(null)
   const [showDeal, setShowDeal] = useState(false)
   const [dealLead, setDealLead] = useState<Lead | null>(null)
   const [tip, setTip] = useState<{ tags: string[]; x: number; y: number } | null>(null)
@@ -88,7 +95,16 @@ export default function DailyKanban({ start, end }: { start: string; end: string
   const collapseAll = () => setExpanded(new Set())
 
   async function onDrop(leadId: number, column: string, date: string) {
+    // Rejected requires a reason — hold the drop and ask before logging it.
+    if (column === 'rejected') { setRejectPrompt({ leadId, date }); return }
     try { await api.classifyLead(leadId, column, date) } finally { load() }
+  }
+
+  async function confirmReject(reasons: string[]) {
+    if (!rejectPrompt) return
+    const { leadId, date } = rejectPrompt
+    setRejectPrompt(null)
+    try { await api.classifyLead(leadId, 'rejected', date, reasons) } finally { load() }
   }
 
   // Remove a mistakenly-added lead from a day's board (undoes that day's entries).
@@ -117,7 +133,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
         <ol className="list-none space-y-0.5">
           {items.map((l, i) => (
             <li key={l.id} onClick={() => openLogger(l, logDate)}
-              onMouseEnter={e => { const t = tipTags(l); t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
+              onMouseEnter={e => { const t = tipTags(l); canHover() && t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
               onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
               onMouseLeave={() => setTip(null)}
               className="text-[11px] text-[#d1d7db] px-1 py-0.5 hover:bg-[#2a3942] rounded cursor-pointer flex gap-1.5">
@@ -137,7 +153,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
       {/* Weekly summary — AUTO from the Kanban activity, read-only (updates only when the daily kanban changes) */}
       <div className="border-b border-[#222d34] pb-4 mb-1">
         <div className="text-xs font-semibold text-[#8696a0] uppercase tracking-wide mb-2">📊 This Week (auto)</div>
-        <div className="grid grid-cols-8 gap-2 mb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 mb-3">
           <div className="bg-[#2a3942] rounded-lg p-2 border border-[#3e4a52]">
             <div className="text-[10px] text-[#8696a0] uppercase tracking-wide">Total Leads</div>
             <div className="text-lg font-bold text-[#e9edef] mt-0.5">{data.week.total}</div>
@@ -149,7 +165,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
             </div>
           ))}
         </div>
-        <div className="grid grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           {ROW_COLS.map(c => weekCell(c))}
           {/* Deal + Rejected stacked in the same column */}
           <div className="space-y-3">{STACK_COLS.map(c => weekCell(c))}</div>
@@ -176,7 +192,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
         const isOpen = expanded.has(day.date)
         return (
           <div key={day.date} className="border border-[#222d34] rounded-lg overflow-hidden">
-            <div className="w-full flex items-center justify-between px-4 py-2 bg-[#1a252c]">
+            <div className="w-full flex items-center justify-between flex-wrap gap-y-1 px-2 sm:px-4 py-2 bg-[#1a252c]">
               <button onClick={() => toggle(day.date)}
                 className="flex items-center gap-2 text-sm font-semibold text-[#e9edef] flex-1 text-left hover:text-[#00a884] transition-colors">
                 {isOpen ? '▼' : '▶'} 📅 {day.date}
@@ -194,7 +210,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
             {isOpen && (
               <div className="p-3">
                 {/* tiles */}
-                <div className="grid grid-cols-8 gap-2 mb-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 mb-3">
                   <div className="bg-[#2a3942] rounded-lg p-2 border border-[#3e4a52]">
                     <div className="text-[10px] text-[#8696a0] uppercase tracking-wide">Total Leads</div>
                     <div className="text-lg font-bold text-[#e9edef] mt-0.5">{day.total}</div>
@@ -208,7 +224,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                 </div>
 
                 {/* columns (drag targets) — Deal + Rejected stack in the last column */}
-                <div className="grid grid-cols-6 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
                   {(() => {
                     const dayCell = (c: typeof COLS[number], minH: string) => (
                     <div key={c.key}
@@ -225,7 +241,7 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                           return (
                           <div key={l.id} draggable
                             onDragStart={e => e.dataTransfer.setData('leadId', String(l.id))}
-                            onMouseEnter={e => { const t = tipTags(l); t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
+                            onMouseEnter={e => { const t = tipTags(l); canHover() && t.length && setTip({ tags: t, x: e.clientX, y: e.clientY }) }}
                             onMouseMove={e => setTip(t => t ? { ...t, x: e.clientX, y: e.clientY } : t)}
                             onMouseLeave={() => setTip(null)}
                             className="group flex items-start gap-1 text-[11px] bg-[#202c33] rounded px-2 py-1 border border-transparent hover:border-[#00a884]">
@@ -266,14 +282,17 @@ export default function DailyKanban({ start, end }: { start: string; end: string
       {/* add-lead modal */}
       {addDate && <AddLeadModal date={addDate} onClose={() => setAddDate(null)} onAdd={addLead} />}
 
+      {/* reject-reason modal — reason is required, drop is discarded on cancel (nothing was saved yet) */}
+      {rejectPrompt && <RejectReasonModal onCancel={() => setRejectPrompt(null)} onConfirm={confirmReject} />}
+
       {/* interaction logger modal */}
       {loggerTarget && (
         <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4"
           onClick={() => { setLoggerTarget(null); load() }}>
-          <div className="bg-[#1f2c33] rounded-xl p-5 w-[680px] max-w-[95vw] max-h-[90vh] overflow-y-auto border border-[#222d34]"
+          <div className="bg-[#1f2c33] rounded-xl p-3 sm:p-5 w-full sm:w-[680px] max-w-[95vw] max-h-[88dvh] overflow-y-auto border border-[#222d34]"
             onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-[#e9edef]">
+              <h3 className="text-sm font-bold text-[#e9edef] min-w-0 break-words">
                 {loggerTarget.lead.title || loggerTarget.lead.organizer}
                 {loggerTarget.lead.organizer && loggerTarget.lead.title &&
                   <span className="text-[11px] text-[#8696a0] font-normal ml-2">🏫 {loggerTarget.lead.organizer}</span>}
@@ -349,7 +368,7 @@ function AddLeadModal({ date, onClose, onAdd }: { date: string; onClose: () => v
 
   return (
     <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-[#1f2c33] rounded-xl p-5 w-[520px] max-w-[95vw] max-h-[80vh] flex flex-col border border-[#222d34]"
+      <div className="bg-[#1f2c33] rounded-xl p-4 sm:p-5 w-full sm:w-[520px] max-w-[95vw] max-h-[85dvh] flex flex-col border border-[#222d34]"
         onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-bold text-[#e9edef]">+ Add Lead → {date} (Approached)</h3>
@@ -397,6 +416,39 @@ function AddLeadModal({ date, onClose, onAdd }: { date: string; onClose: () => v
             </button>
           </>
         )}
+      </div>
+    </div>
+  )
+}
+
+function RejectReasonModal({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: (reasons: string[]) => void }) {
+  const [options, setOptions] = useState<string[]>(['Other'])
+  const [reasons, setReasons] = useState<string[]>([])
+  const valid = reasons.length > 0
+
+  useEffect(() => {
+    api.getRejectionReasons().then(r => setOptions(r.reasons)).catch(() => {})
+  }, [])
+
+  return (
+    <div className="fixed inset-0 bg-black/60 z-[70] flex items-center justify-center p-4" onClick={onCancel}>
+      <div className="bg-[#1f2c33] rounded-xl p-4 sm:p-5 w-full sm:w-[420px] max-w-[95vw] border border-[#222d34]"
+        onClick={e => e.stopPropagation()}>
+        <h3 className="text-sm font-bold text-[#e9edef] mb-1">🚫 Why is this lead rejected?</h3>
+        <div className="text-[11px] text-[#8696a0] mb-3">Pick one or more reasons — it powers the Conversion Analytics rejection breakdown. Edit the option list from the analytics page.</div>
+
+        <ReasonPicker options={options} initial={[]} onChange={setReasons} autoFocusOther />
+
+        <div className="flex justify-end gap-2 mt-3">
+          <button onClick={onCancel}
+            className="px-3 py-2 rounded-lg text-xs font-semibold text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] transition-colors">
+            Cancel
+          </button>
+          <button onClick={() => valid && onConfirm(reasons)} disabled={!valid}
+            className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50 transition-colors">
+            Confirm Rejection
+          </button>
+        </div>
       </div>
     </div>
   )

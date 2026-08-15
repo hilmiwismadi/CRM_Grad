@@ -3,7 +3,21 @@ import { api } from '../api'
 import type { SalesReport, SalesSummary } from '../types'
 import DailyKanban from './DailyKanban'
 
-// Global lead-stage summary tiles (all leads, from /sales-reports/summary).
+// All-time funnel tiles for the top summary strip (from /sales-reports/summary).
+// Each lead falls into exactly one of follow_up/gmeet/next_year/ghosted/deal/rejected —
+// see db.overall_funnel_stats for the classification rule.
+const FUNNEL_TILES: { key: keyof SalesSummary; label: string; color: string; icon: string }[] = [
+  { key: 'approached', label: 'Approached', color: 'bg-blue-500/20 text-blue-300 border-blue-500/30', icon: '📞' },
+  { key: 'follow_up', label: 'Follow Up', color: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/30', icon: '📋' },
+  { key: 'gmeet', label: 'Gmeet', color: 'bg-green-500/20 text-green-300 border-green-500/30', icon: '🟢' },
+  { key: 'next_year', label: 'Next Year', color: 'bg-gray-500/20 text-gray-300 border-gray-500/30', icon: '⚪' },
+  { key: 'ghosted', label: 'Ghosted', color: 'bg-red-500/20 text-red-300 border-red-500/30', icon: '⚫' },
+  { key: 'deal', label: 'Deal', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30', icon: '✅' },
+  { key: 'rejected', label: 'Rejected', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30', icon: '🚫' },
+]
+
+// Legacy manual-list categories (tied to the old report_data JSON shape — unrelated
+// to the funnel tiles above, kept separate so that shape doesn't need 'approached'/'rejected').
 const CATEGORIES = [
   { key: 'follow_up', label: 'Follow Up', color: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/30', icon: '📋' },
   { key: 'gmeet', label: 'Gmeet', color: 'bg-green-500/20 text-green-300 border-green-500/30', icon: '🟢' },
@@ -11,10 +25,6 @@ const CATEGORIES = [
   { key: 'ghosted', label: 'Ghosted', color: 'bg-red-500/20 text-red-300 border-red-500/30', icon: '⚫' },
   { key: 'deal', label: 'Deal', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30', icon: '✅' },
 ]
-
-const STAGE_MAP: Record<string, string> = {
-  follow_up: 'FOLLOW_UP', gmeet: 'MEETING_SETUP', next_year: 'NEXT_YEAR', ghosted: 'GHOSTED', deal: 'DEAL',
-}
 
 // Legacy fallback: read-only view of a period's original manual lists (report_data),
 // kept so historical periods entered before the Kanban still show their content.
@@ -41,7 +51,7 @@ function LegacyManualLists({ reportData }: { reportData: string }) {
         {open ? '▼' : '▶'} 📇 Manual Lists (legacy · read-only · {total})
       </button>
       {open && (
-        <div className="grid grid-cols-5 gap-4 mt-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mt-3">
           {CATEGORIES.map(cat => {
             const items = data[cat.key] || []
             return (
@@ -67,7 +77,7 @@ function LegacyManualLists({ reportData }: { reportData: string }) {
   )
 }
 
-export default function SalesReportPage({ onOpenHistory }: { onOpenHistory?: () => void }) {
+export default function SalesReportPage({ onOpenHistory, onOpenAnalytics }: { onOpenHistory?: () => void; onOpenAnalytics?: () => void }) {
   const [reports, setReports] = useState<SalesReport[]>([])
   const [summary, setSummary] = useState<SalesSummary | null>(null)
   const [showForm, setShowForm] = useState(false)
@@ -104,43 +114,45 @@ export default function SalesReportPage({ onOpenHistory }: { onOpenHistory?: () 
     await api.deleteSalesReport(id); loadData()
   }
 
-  const stageSummary = summary?.by_stage || {}
-
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-[#0b141a]">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-[#222d34]">
-        <h1 className="text-xl font-bold text-[#e9edef]">📊 Sales Progress Report</h1>
+      <div className="flex items-center justify-between flex-wrap gap-2 px-3 sm:px-6 py-3 sm:py-4 border-b border-[#222d34]">
+        <h1 className="text-base sm:text-xl font-bold text-[#e9edef]">📊 Sales Progress Report</h1>
         <div className="flex items-center gap-2">
+          <button onClick={onOpenAnalytics}
+            className="px-3 sm:px-4 py-2 border border-[#222d34] text-[#8696a0] rounded-lg text-xs sm:text-sm font-semibold hover:text-[#e9edef] hover:bg-[#2a3942] transition-colors">
+            📈 <span className="hidden sm:inline">Conversion </span>Analytics
+          </button>
           <button onClick={onOpenHistory}
-            className="px-4 py-2 border border-[#222d34] text-[#8696a0] rounded-lg text-sm font-semibold hover:text-[#e9edef] hover:bg-[#2a3942] transition-colors">
-            🕓 Activity History
+            className="px-3 sm:px-4 py-2 border border-[#222d34] text-[#8696a0] rounded-lg text-xs sm:text-sm font-semibold hover:text-[#e9edef] hover:bg-[#2a3942] transition-colors">
+            🕓 <span className="hidden sm:inline">Activity </span>History
           </button>
           <button onClick={openNewForm}
-            className="px-4 py-2 bg-[#00a884] text-white rounded-lg text-sm font-semibold hover:bg-[#06cf9c] transition-colors">
+            className="px-3 sm:px-4 py-2 bg-[#00a884] text-white rounded-lg text-xs sm:text-sm font-semibold hover:bg-[#06cf9c] transition-colors whitespace-nowrap">
             + New Week
           </button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6">
-        {/* Global summary (all leads by stage) */}
-        <div className="grid grid-cols-6 gap-3">
-          <div className="bg-[#1f2c33] rounded-xl p-4 border border-[#222d34]">
-            <div className="text-xs text-[#8696a0] uppercase tracking-wide">Total Leads</div>
-            <div className="text-2xl font-bold text-[#e9edef] mt-1">{summary?.total_leads || 0}</div>
+      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-6">
+        {/* Global summary — all-time funnel, one lead counted in exactly one bucket */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 sm:gap-3">
+          <div className="bg-[#1f2c33] rounded-xl p-3 sm:p-4 border border-[#222d34]">
+            <div className="text-[11px] sm:text-xs text-[#8696a0] uppercase tracking-wide">Total Leads</div>
+            <div className="text-xl sm:text-2xl font-bold text-[#e9edef] mt-1">{summary?.total_leads || 0}</div>
           </div>
-          {CATEGORIES.map(cat => (
-            <div key={cat.key} className={`rounded-xl p-4 border ${cat.color}`}>
-              <div className="text-xs uppercase tracking-wide opacity-80">{cat.icon} {cat.label}</div>
-              <div className="text-2xl font-bold mt-1">{stageSummary[STAGE_MAP[cat.key]] || 0}</div>
+          {FUNNEL_TILES.map(cat => (
+            <div key={cat.key} className={`rounded-xl p-3 sm:p-4 border ${cat.color}`}>
+              <div className="text-[11px] sm:text-xs uppercase tracking-wide opacity-80">{cat.icon} {cat.label}</div>
+              <div className="text-xl sm:text-2xl font-bold mt-1">{summary?.[cat.key] ?? 0}</div>
             </div>
           ))}
         </div>
 
         {/* New / Edit weekly period */}
         {showForm && (
-          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center" onClick={() => setShowForm(false)}>
-            <div className="bg-[#1f2c33] rounded-xl p-6 w-[520px] border border-[#222d34]" onClick={e => e.stopPropagation()}>
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+            <div className="bg-[#1f2c33] rounded-xl p-4 sm:p-6 w-full max-w-[520px] max-h-[90dvh] overflow-y-auto border border-[#222d34]" onClick={e => e.stopPropagation()}>
               <h2 className="text-lg font-bold text-[#e9edef] mb-4">{editId ? 'Edit Week' : 'New Week'}</h2>
               <div className="grid grid-cols-2 gap-3 mb-4">
                 <div>
@@ -177,8 +189,8 @@ export default function SalesReportPage({ onOpenHistory }: { onOpenHistory?: () 
         {/* Weekly period cards — content is AUTO from the Kanban activity (read-only) */}
         {reports.map(report => (
           <div key={report.id} className="bg-[#1f2c33] rounded-xl border border-[#222d34] overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3 bg-[#2a3942] border-b border-[#222d34]">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between flex-wrap gap-2 px-3 sm:px-5 py-3 bg-[#2a3942] border-b border-[#222d34]">
+              <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
                 <span className="text-sm font-semibold text-[#e9edef]">📅 {report.period_start} — {report.period_end}</span>
                 {report.notes && <span className="text-xs text-[#8696a0]">— {report.notes}</span>}
               </div>
@@ -189,7 +201,7 @@ export default function SalesReportPage({ onOpenHistory }: { onOpenHistory?: () 
                   className="px-3 py-1 text-xs text-red-400 hover:text-red-300 border border-[#222d34] rounded">Delete</button>
               </div>
             </div>
-            <div className="p-5">
+            <div className="p-2 sm:p-5">
               <DailyKanban start={report.period_start} end={report.period_end} />
               <LegacyManualLists reportData={report.report_data} />
             </div>

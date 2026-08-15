@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Leads Agustus???September ?? Belum Dikontak</title>
+<style>
+  :root {
+    --bg: #0f1220; --card: #171b2e; --border: #262c47;
+    --text: #e8eaf6; --muted: #8b92b5; --accent: #6c8cff;
+    --accent2: #a05cff; --row-hover: #1d2240;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 32px 20px 60px; }
+  header { margin-bottom: 24px; }
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+  .sub { color: var(--muted); margin-top: 6px; font-size: 14px; }
+  .count { color: var(--accent); font-weight: 700; }
+  .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+  input[type=search] {
+    flex: 1; min-width: 220px; padding: 10px 14px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    font-size: 14px; outline: none;
+  }
+  input[type=search]:focus { border-color: var(--accent); }
+  .stat {
+    padding: 8px 14px; border-radius: 999px; background: var(--card);
+    border: 1px solid var(--border); color: var(--muted); font-size: 13px; white-space: nowrap;
+  }
+  .stat b { color: var(--text); }
+  .table-box {
+    border: 1px solid var(--border); border-radius: 14px; overflow: auto;
+    max-height: 72vh; background: var(--card);
+    box-shadow: 0 8px 30px rgba(0,0,0,.35);
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  thead { position: sticky; top: 0; z-index: 2; }
+  th {
+    background: #1c2140; text-align: left; padding: 12px 14px;
+    font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+    border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tbody tr:hover { background: var(--row-hover); }
+  tbody tr:last-child td { border-bottom: none; }
+  .tl { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; color: #c9d4ff; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; color: var(--muted); }
+  .ig a {
+    display: inline-block; padding: 4px 12px; border-radius: 999px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #fff; text-decoration: none; font-weight: 600; font-size: 12px;
+    transition: transform .12s ease, filter .12s ease;
+  }
+  .ig a:hover { transform: translateY(-1px); filter: brightness(1.1); }
+  .cb { text-align: center; }
+  .cb input {
+    width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer;
+  }
+  tr.running-row td { background: rgba(108,140,255,.08); }
+  .empty { text-align: center; padding: 40px; color: var(--muted); }
+  footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Leads Agustus ??? September</h1>
+    <div class="sub">Dari <b class="count">314</b> leads belum dikontak, <b class="count">45</b> punya timeline di bulan Agustus???September (2025) ?? Data: crm.db</div>
+  </header>
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="Cari event / nomor...">
+    <div class="stat">Sudah berjalan: <b id="n-run">0</b></div>
+  </div>
+  <div class="table-box">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th><th>Event</th><th>Timeline</th><th>No. WA</th><th>Link IG</th><th>Sudah Berjalan</th>
+        </tr>
+      </thead>
+      <tbody>
+<tr>
+      <td>1</td>
+      <td>IBEC Research School 2025</td>
+      <td class="tl">2025-08-16 → 2025-11-26</td>
+      <td class="mono">087853805647</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNx1eMaXu7_/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="2"></td>
+    </tr>
+<tr>
+      <td>2</td>
+      <td>UNPAR BIZFEST 2.0</td>
+      <td class="tl">2025-07-14 → 2025-08-31</td>
+      <td class="mono">089684822054</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNzztjh3iGJ/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="3"></td>
+    </tr>
+<tr>
+      <td>3</td>
+      <td>Pertamina Perbanas Accounting Competition (PAC) XXV</td>
+      <td class="tl">2025-08-01 → 2025-10-16</td>
+      <td class="mono">085719414744</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DN4fU8FjzpP/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="7"></td>
+    </tr>
+<tr>
+      <td>4</td>
+      <td>IMTAX 2025</td>
+      <td class="tl">2025-08-01 → 2025-10-30</td>
+      <td class="mono">085779367765</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DN9dyV8j8d7/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="9"></td>
+    </tr>
+<tr>
+      <td>5</td>
+      <td>Legislative School 2025</td>
+      <td class="tl">2025-08-28 → 2025-09-10</td>
+      <td class="mono">08989559324</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DN-Gh70j7a-/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="10"></td>
+    </tr>
+<tr>
+      <td>6</td>
+      <td>AL HUDA FEST 2025</td>
+      <td class="tl">2025-09-07 → 2025-09-07</td>
+      <td class="mono">082116273834</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNmwsUgPweb/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="17"></td>
+    </tr>
+<tr>
+      <td>7</td>
+      <td>Management Startup Challenge 2025</td>
+      <td class="tl">2025-07-25 → 2025-08-30</td>
+      <td class="mono">087712122006</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNm7c0mPTiB/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="18"></td>
+    </tr>
+<tr>
+      <td>8</td>
+      <td>Mukrida Islamic Olympic 2025</td>
+      <td class="tl">2025-09-06 → 2025-09-13</td>
+      <td class="mono">087870960526</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNnV_uVPSws/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="19"></td>
+    </tr>
+<tr>
+      <td>9</td>
+      <td>HIFESS 2025</td>
+      <td class="tl">2025-08-30 → 2025-08-30</td>
+      <td class="mono">08221115361</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNphZh_v80J/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="20"></td>
+    </tr>
+<tr>
+      <td>10</td>
+      <td>SOEDIRMAN NATIONAL ARTICLE COMPETITION 2025</td>
+      <td class="tl">2025-08-06 → 2025-10-02</td>
+      <td class="mono">085122626206</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNsOyds3sVP/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="23"></td>
+    </tr>
+<tr>
+      <td>11</td>
+      <td>Funwalk HUT UMKM &amp; HUT RS.PMI</td>
+      <td class="tl">2025-09-14 → 2025-09-14</td>
+      <td class="mono">083896582544</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNsd9nMXvJg/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="24"></td>
+    </tr>
+<tr>
+      <td>12</td>
+      <td>CHEMI&#x27;S CHALLENGE AND COMPETITION 2025</td>
+      <td class="tl">2025-04-13 → 2025-09-20</td>
+      <td class="mono">085733170098</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNwmPSl3quE/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="27"></td>
+    </tr>
+<tr>
+      <td>13</td>
+      <td>FSDE Essay Competition (FEC) 2025</td>
+      <td class="tl">2025-08-01 → 2025-08-14</td>
+      <td class="mono">082139374227</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNWzwpnPzXM/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="44"></td>
+    </tr>
+<tr>
+      <td>14</td>
+      <td>Musabaqoh Tilawatil Qur&#x27;an Tingkat Nasional</td>
+      <td class="tl">2025-08-01 → 2025-08-27</td>
+      <td class="mono">08977072020</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNXBCDwPvBk/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="45"></td>
+    </tr>
+<tr>
+      <td>15</td>
+      <td>Entrepreneur Day 2025</td>
+      <td class="tl">2025-08-31 → 2025-09-26</td>
+      <td class="mono">0895353340204</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNXcjQAvQ65/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="46"></td>
+    </tr>
+<tr>
+      <td>16</td>
+      <td>MONACO #10</td>
+      <td class="tl">2025-07-10 → 2025-08-30</td>
+      <td class="mono">081325417935</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNZPoUBy05v/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="48"></td>
+    </tr>
+<tr>
+      <td>17</td>
+      <td>Lomba Cerdas Cermat Wonderfoody 2025</td>
+      <td class="tl">2025-07-21 → 2025-09-21</td>
+      <td class="mono">085838520930</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNMjYjBvPru/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="67"></td>
+    </tr>
+<tr>
+      <td>18</td>
+      <td>SDGs Poster Competition 2025</td>
+      <td class="tl">2025-08-06 → 2025-09-20</td>
+      <td class="mono">085122626206</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNPfoQtvRjd/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="72"></td>
+    </tr>
+<tr>
+      <td>19</td>
+      <td>BREAKSFEST 2025: 5th Annual Competition</td>
+      <td class="tl">2025-06-28 → 2025-09-13</td>
+      <td class="mono">08111096202</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNPuTfVvnOi/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="73"></td>
+    </tr>
+<tr>
+      <td>20</td>
+      <td></td>
+      <td class="tl">2025-09-08 → 2025-09-20</td>
+      <td class="mono">081211137603</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNRqszzPvMA/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="74"></td>
+    </tr>
+<tr>
+      <td>21</td>
+      <td>SDGs POSTER COMPETITION 2025</td>
+      <td class="tl">2025-08-06 → 2025-09-20</td>
+      <td class="mono">085122626206</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DNR1pRxv05S/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="75"></td>
+    </tr>
+<tr>
+      <td>22</td>
+      <td>Gadjah Mada National English Competition 2025</td>
+      <td class="tl">2025-08-10 → 2025-08-10</td>
+      <td class="mono">085122626206</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DMrsqhHPoxo/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="82"></td>
+    </tr>
+<tr>
+      <td>23</td>
+      <td>MAPK FAIR 2025</td>
+      <td class="tl">2025-07-01 → 2025-08-30</td>
+      <td class="mono">081329407315</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DM2NFHevYYy/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="90"></td>
+    </tr>
+<tr>
+      <td>24</td>
+      <td>Rektor UPI Cup</td>
+      <td class="tl">2025-08-08 → 2025-08-10</td>
+      <td class="mono">0895352660030</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DMh0uwcvlMu/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="97"></td>
+    </tr>
+<tr>
+      <td>25</td>
+      <td>IT TODAY 2025</td>
+      <td class="tl">2025-08-02 → 2025-09-27</td>
+      <td class="mono">081210242743</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DMlw9lFh5hp/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="101"></td>
+    </tr>
+<tr>
+      <td>26</td>
+      <td>FESTIVY</td>
+      <td class="tl">2025-06-10 → 2025-08-23</td>
+      <td class="mono">085647610488</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DLSA3CJPNc7/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="103"></td>
+    </tr>
+<tr>
+      <td>27</td>
+      <td>GALAXY 2.0 HELTRO 2025</td>
+      <td class="tl">2025-06-22 → 2025-08-02</td>
+      <td class="mono">081311364691</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DLmWi6RPqAI/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="107"></td>
+    </tr>
+<tr>
+      <td>28</td>
+      <td>Innovation Paper Competition</td>
+      <td class="tl">2025-06-01 → 2025-08-19</td>
+      <td class="mono">085255041340</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DLojJr-vQAW/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="109"></td>
+    </tr>
+<tr>
+      <td>29</td>
+      <td>ICONIC IT 2025</td>
+      <td class="tl">2025-08-31 → 2025-10-20</td>
+      <td class="mono">085846586843</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DLqsSRmvdXn/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="110"></td>
+    </tr>
+<tr>
+      <td>30</td>
+      <td>Turnamen Volly SMA/SMK/MA Sederajat Se-Jawa Timur 2025</td>
+      <td class="tl">2025-06-08 → 2025-08-10</td>
+      <td class="mono">08113080977</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DLM2y3Hv582/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="128"></td>
+    </tr>
+<tr>
+      <td>31</td>
+      <td>Lomba Poster Infografis 2025</td>
+      <td class="tl">2025-06-10 → 2025-08-01</td>
+      <td class="mono">087884168529</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DK6x0UlvqzD/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="151"></td>
+    </tr>
+<tr>
+      <td>32</td>
+      <td>GLORICUP 2025</td>
+      <td class="tl">2025-08-19 → 2025-08-21</td>
+      <td class="mono">082112466672</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DK8VSYtPpbD/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="152"></td>
+    </tr>
+<tr>
+      <td>33</td>
+      <td>UniCEP 2025 Qualification Rounds</td>
+      <td class="tl">2025-08-01 → 2025-11-15</td>
+      <td class="mono">085194544842</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DQGNMsjD5jF/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="412"></td>
+    </tr>
+<tr>
+      <td>34</td>
+      <td>Kansas 3.0</td>
+      <td class="tl">2025-08-27 → 2025-10-25</td>
+      <td class="mono">082111587748</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DPRJigaD-kW/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="425"></td>
+    </tr>
+<tr>
+      <td>35</td>
+      <td>Digital Canvas 2025</td>
+      <td class="tl">2025-09-01 → 2025-10-10</td>
+      <td class="mono">082317100424</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DPckBT_jyeN/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="441"></td>
+    </tr>
+<tr>
+      <td>36</td>
+      <td>NRECS 2025 Competitions</td>
+      <td class="tl">2025-09-14 → 2025-10-04</td>
+      <td class="mono">089529427506</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DPC_DEwD_vu/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="446"></td>
+    </tr>
+<tr>
+      <td>37</td>
+      <td>Amanah Talent English Festival 2025</td>
+      <td class="tl">2025-08-01 → 2025-12-07</td>
+      <td class="mono">087721895300</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DPI-oLuD-AV/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="450"></td>
+    </tr>
+<tr>
+      <td>38</td>
+      <td>Gading Serpong Olympics EDC 2025</td>
+      <td class="tl">2025-09-01 → 2025-11-20</td>
+      <td class="mono">081112558884</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOfbTK2D0_7/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="456"></td>
+    </tr>
+<tr>
+      <td>39</td>
+      <td>Bizionary 2025</td>
+      <td class="tl">2025-08-22 → 2025-09-18</td>
+      <td class="mono">081288512021</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOhif3zj5ci/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="457"></td>
+    </tr>
+<tr>
+      <td>40</td>
+      <td>Lomba Relawan Muda Nasional 2025</td>
+      <td class="tl">2025-08-01 → 2025-08-22</td>
+      <td class="mono">085845436560</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOiXMUvD0Kx/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="458"></td>
+    </tr>
+<tr>
+      <td>41</td>
+      <td>National North Sumatera Investment Festival Competition 2025</td>
+      <td class="tl">2025-09-03 → 2025-10-06</td>
+      <td class="mono">081370551325</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOkj9mGDzXW/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="461"></td>
+    </tr>
+<tr>
+      <td>42</td>
+      <td>DIMPACT COMPETITION 2025</td>
+      <td class="tl">2025-09-15 → 2025-11-22</td>
+      <td class="mono">085960482644</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOpDNxrEjDW/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="466"></td>
+    </tr>
+<tr>
+      <td>43</td>
+      <td>Lomba Menyanyi Lagu Lestarikan Batik Kita</td>
+      <td class="tl">2025-08-22 → 2025-10-02</td>
+      <td class="mono">085785456542</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOrnjD4klTU/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="470"></td>
+    </tr>
+<tr>
+      <td>44</td>
+      <td>Lomba Konten Kreatif</td>
+      <td class="tl">2025-09-05 → 2025-09-15</td>
+      <td class="mono">081311115369</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOTTEWZD8zb/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="474"></td>
+    </tr>
+<tr>
+      <td>45</td>
+      <td>Sayembara Puisi Sastra 2025</td>
+      <td class="tl">2025-08-05 → 2025-10-21</td>
+      <td class="mono">085225419396</td>
+      <td class="ig"><a href="https://www.instagram.com/infolomba/p/DOUjGJXEhyM/" target="_blank" rel="noopener">View</a></td>
+      <td class="cb"><input type="checkbox" class="running" data-id="475"></td>
+    </tr>
+      </tbody>
+    </table>
+    <div class="empty" id="empty" style="display:none">Tidak ada hasil.</div>
+  </div>
+  <footer>Total 45 leads ?? Centang jika event sudah berjalan (tersimpan otomatis di browser)</footer>
+</div>
+<script>
+const LS_KEY = 'ags-sep-running-v1';
+const q = document.getElementById('q');
+const rows = [...document.querySelectorAll('tbody tr')];
+const empty = document.getElementById('empty');
+const nRun = document.getElementById('n-run');
+const checkboxes = [...document.querySelectorAll('input.running')];
+
+let state = {};
+try { state = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch (e) { state = {}; }
+
+checkboxes.forEach(cb => {
+  if (state[cb.dataset.id]) { cb.checked = true; cb.closest('tr').classList.add('running-row'); }
+  cb.addEventListener('change', () => {
+    state[cb.dataset.id] = cb.checked;
+    localStorage.setItem(LS_KEY, JSON.stringify(state));
+    cb.closest('tr').classList.toggle('running-row', cb.checked);
+    updateStat();
+  });
+});
+
+function updateStat() { nRun.textContent = checkboxes.filter(c => c.checked).length; }
+updateStat();
+
+q.addEventListener('input', () => {
+  const s = q.value.toLowerCase();
+  let n = 0;
+  rows.forEach(r => {
+    const show = r.textContent.toLowerCase().includes(s);
+    r.style.display = show ? '' : 'none';
+    if (show) n++;
+  });
+  empty.style.display = n ? 'none' : '';
+});
+</script>
+</body>
+</html>

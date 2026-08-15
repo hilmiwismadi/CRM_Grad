@@ -32,3 +32,4 @@ export const TAG_LABEL: Record<string, string> =
 
 export const TAG_DEF: Record<string, SopTagDef> =
   Object.fromEntries(SOP_TAGS.map(t => [t.code, t]))
+

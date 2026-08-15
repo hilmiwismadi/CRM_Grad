@@ -1,5 +1,6 @@
 import sqlite3
 import os
+import json
 from datetime import datetime
 from contextlib import contextmanager
 from typing import Optional, Any
@@ -223,6 +224,12 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_activity_lead ON lead_activity(lead_id);
             CREATE INDEX IF NOT EXISTS idx_activity_day  ON lead_activity(created_at);
             CREATE INDEX IF NOT EXISTS idx_activity_user ON lead_activity(user_id);
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key         TEXT PRIMARY KEY,
+                value       TEXT NOT NULL,
+                updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
         """)
 
 # ─── LEAD CRUD ───────────────────────────────────────────────
@@ -364,21 +371,19 @@ def get_lead_by_scraper_post(scraper_post_id: int) -> Optional[dict]:
 # ─── CHAT CRUD ────────────────────────────────────────────────
 
 def list_chats(lead_id: int, contact_phone: Optional[str] = None) -> list[dict]:
-    if contact_phone:
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT * FROM lead_chats
-                   WHERE lead_id = ?
-                   AND (contact_phone = ? OR template_id = 'system')
-                   ORDER BY timestamp ASC""",
-                (lead_id, contact_phone),
-            ).fetchall()
-    else:
-        with get_conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM lead_chats WHERE lead_id = ? ORDER BY timestamp ASC",
-                (lead_id,),
-            ).fetchall()
+    # NOTE: contact_phone is intentionally ignored. A lead room shows the full
+    # conversation history for that lead, regardless of which phone (primary
+    # current_phone, a contact node, or a tentative LID-fallback) sent each
+    # message. The previous strict equality filter (contact_phone = ?) caused
+    # messages to silently disappear from the chat room whenever the lead s
+    # current_phone changed (e.g. after switching contact nodes) or when an
+    # incoming message was saved with a different contact_phone than the
+    # lead s current_phone. See 'mismatch incoming messages' bug.
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM lead_chats WHERE lead_id = ? ORDER BY timestamp ASC",
+            (lead_id,),
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -577,23 +582,247 @@ def get_all_mappings() -> list[dict]:
     return [dict(r) for r in rows]
 
 
+# ─── APP SETTINGS (key/value) ──────────────────────────────────
+
+DEFAULT_REJECTION_REASONS = ["Pencairan 3x24 Jam", "Platform Fee Mahal", "Other"]
+
+
+def get_rejection_reasons() -> list[str]:
+    """User-editable preset list for the Rejected-lead reason dropdown
+    (see set_rejection_reasons). Falls back to the shipped defaults until
+    someone edits the list from the analytics page."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'rejection_reasons'").fetchone()
+    if not row:
+        return list(DEFAULT_REJECTION_REASONS)
+    try:
+        reasons = json.loads(row["value"])
+        return reasons if isinstance(reasons, list) and reasons else list(DEFAULT_REJECTION_REASONS)
+    except (ValueError, TypeError):
+        return list(DEFAULT_REJECTION_REASONS)
+
+
+def set_rejection_reasons(reasons: list[str]) -> list[str]:
+    """Replace the preset reason list. 'Other' is always kept as the last
+    entry so there's always a free-text fallback even if the list is edited
+    down to nothing else."""
+    cleaned = [r.strip() for r in reasons if r and r.strip() and r.strip() != "Other"]
+    cleaned.append("Other")
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO app_settings (key, value, updated_at) VALUES ('rejection_reasons', ?, datetime('now'))
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
+            (json.dumps(cleaned),),
+        )
+    return cleaned
+
+
 # ─── SALES REPORTS ────────────────────────────────────────────
 
-def report_category_stats() -> list[dict]:
+FINAL_COLS = {"next_year", "ghosted", "deal", "rejected"}
+
+
+def _funnel_classification(start_date: Optional[str] = None, end_date: Optional[str] = None) -> dict:
+    """Shared pass over lead_activity — classifies each lead into exactly one
+    funnel bucket (no duplicates). Powers overall_funnel_stats(),
+    rejection_reasons_breakdown() and period_funnel_stats() so all three agree.
+
+    Built from the FULL lead_activity history by default (every week since the
+    start, not just the current one) — the same column-defining tags
+    daily_kanban() uses. Pass start_date/end_date to scope it to one period
+    instead (used for the weekly trend). This intentionally replaces the old
+    leads.pipeline_stage-based summary: pipeline_stage is never updated for the
+    follow_up/next_year kanban columns (only no_reply/gmeet/terminal-drag tags
+    advance it — see constants.TAG_STAGE), so it silently under-reported those
+    two buckets.
+
+    Classification per lead (last-write-wins among activity rows, chronological):
+      - no column-defining tag (in this window)  -> not counted (not_approached)
+      - reached a FINAL column (next_year/ghosted/deal/rejected) at least once
+        -> that final bucket (most recent final tag wins if it moved more than once)
+      - else reached 'gmeet' at least once      -> gmeet
+      - else (approached / follow_up tags only) -> follow_up  (the "still pending" bucket)
+    """
+    query = """SELECT a.lead_id, a.tag, a.detail, a.created_at
+               FROM lead_activity a
+               WHERE a.tag IS NOT NULL AND a.action IN ('add_state', 'classify', 'move', 'add_to_board')"""
+    params: tuple = ()
+    if start_date and end_date:
+        query += " AND COALESCE(a.event_date, date(a.created_at)) BETWEEN ? AND ?"
+        params = (start_date, end_date)
+    query += " ORDER BY a.id ASC"
+
+    with get_conn() as conn:
+        rows = conn.execute(query, params).fetchall()
+
+    ever_approached: set = set()
+    reached_gmeet: set = set()
+    last_final_col: dict = {}     # lead_id -> final column (chronologically last one wins)
+    last_final_detail: dict = {}  # lead_id -> that final activity row's detail (e.g. rejection reason)
+    last_final_at: dict = {}      # lead_id -> that final activity row's created_at
+    for r in rows:
+        col = constants.TAG_COLUMN.get(r["tag"])
+        if not col:
+            continue  # annotation tag (send_pdf_link etc.) — doesn't move the funnel
+        lead = r["lead_id"]
+        ever_approached.add(lead)
+        if col in FINAL_COLS:
+            last_final_col[lead] = col
+            last_final_detail[lead] = r["detail"]
+            last_final_at[lead] = r["created_at"]
+        elif col == "gmeet":
+            reached_gmeet.add(lead)
+
+    return {
+        "ever_approached": ever_approached,
+        "reached_gmeet": reached_gmeet,
+        "last_final_col": last_final_col,
+        "last_final_detail": last_final_detail,
+        "last_final_at": last_final_at,
+    }
+
+
+def _bucketize(c: dict) -> dict:
+    buckets = {"follow_up": 0, "gmeet": 0, "next_year": 0, "ghosted": 0, "deal": 0, "rejected": 0}
+    for lead in c["ever_approached"]:
+        if lead in c["last_final_col"]:
+            buckets[c["last_final_col"][lead]] += 1
+        elif lead in c["reached_gmeet"]:
+            buckets["gmeet"] += 1
+        else:
+            buckets["follow_up"] += 1
+    return {"approached": len(c["ever_approached"]), **buckets}
+
+
+def overall_funnel_stats() -> dict:
+    """All-time funnel classification (see _funnel_classification), one lead
+    counted in exactly one bucket — powers the /salesreport summary strip.
+
+    Also includes ever_gmeet: how many approached leads had a gmeet meeting at
+    ANY point, even if they later moved on to Deal/Rejected (unlike the
+    mutually-exclusive 'gmeet' bucket above, which only counts leads still
+    sitting at Gmeet). Used for the analytics page's Meeting Rate stat.
+    """
+    with get_conn() as conn:
+        total_leads = conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
+    c = _funnel_classification()
+    stats = _bucketize(c)
+    return {
+        "total_leads": total_leads,
+        "not_approached": total_leads - stats["approached"],
+        "ever_gmeet": len(c["reached_gmeet"]),
+        **stats,
+    }
+
+
+def period_funnel_stats(start_date: str, end_date: str) -> dict:
+    """Same classification as overall_funnel_stats but scoped to a date window
+    (event_date/created_at within [start_date, end_date]) — used for the
+    weekly conversion trend on the analytics page."""
+    return _bucketize(_funnel_classification(start_date, end_date))
+
+
+def _parse_reasons(detail: Optional[str]) -> list[str]:
+    """Rejection reasons are stored as a JSON array in lead_activity.detail
+    (a lead can have more than one). Falls back to treating older, pre-multi-
+    reason rows — plain text like "Rejected" or a single reason string — as
+    a one-item list, so historical data still displays correctly."""
+    if not detail:
+        return []
+    try:
+        parsed = json.loads(detail)
+        if isinstance(parsed, list):
+            return [str(x) for x in parsed if x]
+    except (ValueError, TypeError):
+        pass
+    return [detail]
+
+
+def rejection_reasons_breakdown() -> list[dict]:
+    """Count of REASON TAGS (not leads) across all currently-rejected leads —
+    a lead with 2 reasons contributes to 2 bars, so this total can exceed the
+    rejected-lead count. That's intentional: it's a tally of why, not who."""
+    c = _funnel_classification()
+    counts: dict = {}
+    for lead, col in c["last_final_col"].items():
+        if col != "rejected":
+            continue
+        reasons = _parse_reasons(c["last_final_detail"].get(lead)) or ["Unspecified"]
+        for reason in reasons:
+            counts[reason] = counts.get(reason, 0) + 1
+    return sorted(
+        ({"reason": k, "count": v} for k, v in counts.items()),
+        key=lambda x: -x["count"],
+    )
+
+
+def rejected_leads_list() -> list[dict]:
+    """Every lead currently classified 'rejected' — identity + the reasons
+    (plural) captured at reject-time + when — for the Rejection Reasons list
+    on the analytics page (and its inline reason editor)."""
+    c = _funnel_classification()
+    rejected_ids = [lead for lead, col in c["last_final_col"].items() if col == "rejected"]
+    if not rejected_ids:
+        return []
+    placeholders = ",".join("?" * len(rejected_ids))
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT pipeline_stage, COUNT(*) as cnt FROM leads
-               WHERE pipeline_stage IN ('FOLLOW_UP','MEETING_SETUP','NEXT_YEAR','GHOSTED','DEAL')
-               GROUP BY pipeline_stage ORDER BY cnt DESC"""
+            f"""SELECT id, event_title, event_organizer, current_name, current_phone
+                FROM leads WHERE id IN ({placeholders})""",
+            rejected_ids,
         ).fetchall()
-    return [dict(r) for r in rows]
+    leads_by_id = {r["id"]: dict(r) for r in rows}
+    out = [
+        {
+            "lead_id": lid,
+            "event_title": leads_by_id.get(lid, {}).get("event_title"),
+            "event_organizer": leads_by_id.get(lid, {}).get("event_organizer"),
+            "current_name": leads_by_id.get(lid, {}).get("current_name"),
+            "current_phone": leads_by_id.get(lid, {}).get("current_phone"),
+            "reasons": _parse_reasons(c["last_final_detail"].get(lid)) or ["Unspecified"],
+            "rejected_at": c["last_final_at"].get(lid),
+        }
+        for lid in rejected_ids
+    ]
+    out.sort(key=lambda x: x["rejected_at"] or "", reverse=True)
+    return out
 
 
-def count_total_leads() -> int:
-    """Count total number of leads in the database."""
+def update_rejection_reasons(lead_id: int, reasons: list[str]) -> bool:
+    """Edit the reason list on a lead's most recent 'rejected' activity row,
+    in place — does not create a new activity entry or change its timestamp.
+    Lets old rejections (logged before reason-capture existed, or logged with
+    the wrong reason) be corrected/expanded from the analytics page."""
+    cleaned, seen = [], set()
+    for r in reasons:
+        r = (r or "").strip()
+        if r and r not in seen:
+            cleaned.append(r); seen.add(r)
+    if not cleaned:
+        return False
     with get_conn() as conn:
-        result = conn.execute("SELECT COUNT(*) FROM leads").fetchone()
-    return result[0] if result else 0
+        row = conn.execute(
+            """SELECT id FROM lead_activity
+               WHERE lead_id = ? AND tag = 'rejected' AND action IN ('classify', 'move')
+               ORDER BY id DESC LIMIT 1""",
+            (lead_id,),
+        ).fetchone()
+        if not row:
+            return False
+        conn.execute("UPDATE lead_activity SET detail = ? WHERE id = ?", (json.dumps(cleaned), row["id"]))
+    return True
+
+
+def weekly_conversion_trend() -> list[dict]:
+    """Per saved weekly period (sales_reports rows, chronological — 'the first
+    week to now and so on'), the funnel breakdown for just that window's
+    activity. Powers the analytics page's outcomes-over-time chart."""
+    periods = sorted(list_sales_reports(), key=lambda p: p["period_start"])
+    return [
+        {"period_start": p["period_start"], "period_end": p["period_end"],
+         **period_funnel_stats(p["period_start"], p["period_end"])}
+        for p in periods
+    ]
 
 
 def list_sales_reports() -> list[dict]:
@@ -848,8 +1077,12 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
     (end >= today) every calendar day start..today is shown (even empty) so the whole
     week can be recapped; a fully-past period shows only days that had activity."""
     from datetime import date as _date, timedelta as _td
+    # Use Python local date (WIB = server tz) instead of SQLite date('now') (UTC).
+    # The server runs in Asia/Jakarta (UTC+7); SQLite's date('now') returns UTC
+    # which is 7 hours behind. Between 00:00-06:59 WIB (17:00-23:59 UTC prev day),
+    # the kanban would miss today's column entirely.
+    today = datetime.now().strftime("%Y-%m-%d")
     with get_conn() as conn:
-        today = conn.execute("SELECT date('now')").fetchone()[0]
         rows = conn.execute(
             """SELECT COALESCE(a.event_date, date(a.created_at)) AS day, a.lead_id, a.tag,
                       l.event_title, l.event_organizer
@@ -860,13 +1093,19 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
             (start_date, end_date),
         ).fetchall()
 
-    running_col: dict = {}     # lead_id -> current column (column-defining tags only)
-    placement: dict = {}       # (day, lead_id) -> column
-    touched: dict = {}         # day -> {lead_id: info}
+    # Daily placement: LAST-WRITE-WINS. When a user drags a lead to a column,
+    # it appears there — no hierarchy override. This makes the daily view the
+    # movable working surface. (running_col = the last column-defining tag seen.)
+    # Weekly rollup uses week_tags + furthest_column (hierarchy) — see below.
+    running_col: dict = {}    # lead_id -> current column (last-write-wins, for daily)
+    week_tags: dict = {}      # lead_id -> set of ALL column-defining tags (for weekly hierarchy)
+    placement: dict = {}      # (day, lead_id) -> column (last-write-wins)
+    touched: dict = {}        # day -> {lead_id: info}
     for r in rows:
         day, lead = r["day"], r["lead_id"]
         if r["tag"] in constants.TAG_COLUMN:
             running_col[lead] = constants.TAG_COLUMN[r["tag"]]
+            week_tags.setdefault(lead, set()).add(r["tag"])
         placement[(day, lead)] = running_col.get(lead, "approached")
         touched.setdefault(day, {})[lead] = {
             "id": lead, "title": r["event_title"], "organizer": r["event_organizer"],
@@ -874,6 +1113,33 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
         }
 
     # Attach each lead's active-state tags (latest first) + scheduled FU/GMeet datetimes.
+    # -- Inject scheduled FU / GMeet into kanban days -------------
+    # Leads with active fu_datetime or gmeet_datetime in the period
+    # automatically appear on their scheduled day even when no
+    # activity row exists for that day yet.
+    with get_conn() as conn:
+        scheduled_rows = conn.execute(
+            """SELECT ls.lead_id, ls.tag, ls.fu_datetime, ls.gmeet_datetime,
+                      l.event_title, l.event_organizer
+               FROM lead_states ls JOIN leads l ON l.id = ls.lead_id
+               WHERE ls.is_active = 1
+                 AND (date(ls.fu_datetime)  BETWEEN ? AND ?
+                      OR date(ls.gmeet_datetime) BETWEEN ? AND ?)
+            """,
+            (start_date, end_date, start_date, end_date),
+        ).fetchall()
+
+    for r in scheduled_rows:
+        fu_day = r["fu_datetime"][:10] if r["fu_datetime"] else None
+        gmeet_day = r["gmeet_datetime"][:10] if r["gmeet_datetime"] else None
+        for day, col_key in ((fu_day, "follow_up"), (gmeet_day, "gmeet")):
+            if day and r["lead_id"] not in touched.get(day, {}):
+                col = constants.TAG_COLUMN.get(r["tag"], col_key)
+                touched.setdefault(day, {})[r["lead_id"]] = {
+                    "id": r["lead_id"], "title": r["event_title"],
+                    "organizer": r["event_organizer"], "last_tag": None,
+                }
+                placement[(day, r["lead_id"])] = col
     lead_ids = {lead for members in touched.values() for lead in members}
     dt_map: dict = {}
     state_tags: dict = {}   # lead_id -> [tags, latest first]
@@ -916,9 +1182,13 @@ def daily_kanban(start_date: str, end_date: str) -> list[dict]:
     for members in touched.values():
         for lead, info in members.items():
             seen[lead] = info
+    # Weekly roll-up: each lead once, in its HIGHEST-rank column for the period
+    # (hierarchical: fu < ghosted < next_year < gmeet < rejected < Deal).
+    # This is the AUTO summary — read-only, derives from all tags accumulated
+    # during the week. Daily columns remain movable (last-write-wins).
     week_cols = {c: [] for c in constants.DAILY_COLUMNS}
     for lead, info in seen.items():
-        week_cols[running_col.get(lead, "approached")].append(info)
+        week_cols[constants.furthest_column(week_tags.get(lead, set()))].append(info)
     week = {"total": len(seen), "columns": week_cols}
 
     return {"days": out, "week": week}
@@ -940,6 +1210,28 @@ def remove_lead_from_day(lead_id: int, day: str) -> int:
                  AND id NOT IN (SELECT lead_state_id FROM lead_activity
                                 WHERE lead_id = ? AND lead_state_id IS NOT NULL)""",
             (lead_id, lead_id),
+        )
+        # If no activity rows were deleted, this lead was auto-injected
+        # from a scheduled FU or GMeet datetime. Clear the matching
+        # datetime so it does not reappear on the next kanban refresh.
+        if cur.rowcount == 0:
+            conn.execute(
+                """UPDATE lead_states
+                   SET fu_datetime = CASE WHEN date(fu_datetime) = ? THEN NULL ELSE fu_datetime END,
+                       gmeet_datetime = CASE WHEN date(gmeet_datetime) = ? THEN NULL ELSE gmeet_datetime END,
+                       updated_at = datetime('now')
+                   WHERE lead_id = ? AND is_active = 1""",
+                (day, day, lead_id),
+            )
+        # Cascade: also clear any future scheduled FU/GMeet dates for
+        # this lead so it does not reappear on subsequent kanban days.
+        conn.execute(
+            """UPDATE lead_states
+               SET fu_datetime = CASE WHEN date(fu_datetime) > ? THEN NULL ELSE fu_datetime END,
+                   gmeet_datetime = CASE WHEN date(gmeet_datetime) > ? THEN NULL ELSE gmeet_datetime END,
+                   updated_at = datetime('now')
+               WHERE lead_id = ? AND is_active = 1""",
+            (day, day, lead_id),
         )
     return cur.rowcount
 

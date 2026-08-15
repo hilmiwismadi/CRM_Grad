@@ -5,18 +5,41 @@
     scrollbar-width: thin;
     scrollbar-color: #2a3942 transparent;
   }
-  *::-webkit-scrollbar { width: 5px; }
+  *::-webkit-scrollbar { width: 5px; height: 5px; }
   *::-webkit-scrollbar-thumb { background: #2a3942; border-radius: 3px; }
   *::-webkit-scrollbar-track { background: transparent; }
-  
-  body { overflow: hidden; }
-  
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   textarea, input, select, button { font-family: inherit; }
-  
+
   :focus-visible { outline: 2px solid #00a884; outline-offset: -2px; border-radius: 4px; }
+
+  /* iOS Safari zooms the viewport when focusing a field whose font-size is
+     below 16px. Force 16px on phones only — desktop keeps the compact sizes. */
+  @media (max-width: 767px) {
+    input, textarea, select { font-size: 16px; }
+  }
+}
+
+@layer utilities {
+  /* Bottom inset for iOS home-indicator / Android gesture bar. */
+  .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .mb-safe { margin-bottom: env(safe-area-inset-bottom, 0px); }
 }
 
 /* Smooth transitions */
 button, a, input, textarea, select {
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+/* Touch devices: give tappable rows/pills a comfortable hit area. */
+@media (pointer: coarse) {
+  button, [role="button"], select, summary { touch-action: manipulation; }
 }

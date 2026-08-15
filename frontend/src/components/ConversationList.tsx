@@ -36,8 +36,14 @@ function ContextMenu({ lead, onClose, x, y, onStatusChange }: {
     { label: 'Next Year', stage: 'NEXT_YEAR' },
     { label: 'Ghosted', stage: 'GHOSTED' },
   ]
+  // Keep the menu inside the viewport — it opens at the tap point, which on a
+  // narrow screen is often close enough to an edge to clip it.
+  const MENU_W = 170, MENU_H = 200
+  const left = Math.max(8, Math.min(x, window.innerWidth - MENU_W - 8))
+  const top = Math.max(8, Math.min(y, window.innerHeight - MENU_H - 8))
+
   return (
-    <div className="fixed z-50 bg-[#233138] border border-[#374248] rounded-lg py-1 shadow-xl min-w-[160px]" style={{ left: x, top: y }}>
+    <div className="fixed z-50 bg-[#233138] border border-[#374248] rounded-lg py-1 shadow-xl min-w-[160px]" style={{ left, top }}>
       <div className="px-3 py-1.5 text-[11px] text-[#667781] uppercase font-semibold">{lead.event_title?.slice(0, 20)}</div>
       <div className="border-t border-[#374248]" />
       {options.map(o => (
@@ -86,13 +92,13 @@ export default function ConversationList({ tab, onTabChange, search, onSearchCha
                 {STAGE_EMOJI[lead.pipeline_stage] || '📌'}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex justify-between items-baseline">
-                  <span className={`text-[15px] truncate max-w-[190px] ${unread > 0 ? 'text-[#e9edef] font-semibold' : 'text-[#e9edef]'}`}>{lead.event_title || 'Untitled'}</span>
+                <div className="flex justify-between items-baseline gap-1">
+                  <span className={`text-[15px] truncate min-w-0 ${unread > 0 ? 'text-[#e9edef] font-semibold' : 'text-[#e9edef]'}`}>{lead.event_title || 'Untitled'}</span>
                   <span className="text-[11px] text-[#667781] shrink-0 ml-1">{lastChat ? fmtConvTime(lastChat.timestamp) : fmtConvTime(lead.last_contact || lead.created_at)}</span>
                 </div>
                 <div className="text-[11px] text-[#8696a0] mt-0.5">📱 {lead.current_phone || '—'}</div>
                 <div className="flex items-center gap-2 mt-0.5">
-                  <span className={`text-xs truncate max-w-[190px] ${lastChat && !lastChat.is_outgoing ? 'text-[#00a884]' : 'text-[#8696a0]'}`}>
+                  <span className={`text-xs truncate min-w-0 ${lastChat && !lastChat.is_outgoing ? 'text-[#00a884]' : 'text-[#8696a0]'}`}>
                     {lastChat ? `${!lastChat.is_outgoing ? '← ' : ''}${lastChat.message.slice(0, 50)}${lastChat.message.length > 50 ? '...' : ''}` : 'Belum ada chat'}
                   </span>
                   {unread > 0 && <span className="bg-[#00a884] text-white text-[10px] font-bold min-w-[18px] h-[18px] rounded-full flex items-center justify-center px-1 shrink-0">{unread}</span>}

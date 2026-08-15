@@ -179,5 +179,47 @@ export interface SalesReport {
 
 export interface SalesSummary {
   total_leads: number;
-  by_stage: Record<string, number>;
+  approached: number;
+  not_approached: number;
+  ever_gmeet: number;
+  follow_up: number;
+  gmeet: number;
+  next_year: number;
+  ghosted: number;
+  deal: number;
+  rejected: number;
+}
+
+export interface RejectionReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface RejectedLead {
+  lead_id: number;
+  event_title: string | null;
+  event_organizer: string | null;
+  current_name: string | null;
+  current_phone: string | null;
+  reasons: string[];
+  rejected_at: string | null;
+}
+
+export interface WeeklyFunnelPoint {
+  period_start: string;
+  period_end: string;
+  approached: number;
+  follow_up: number;
+  gmeet: number;
+  next_year: number;
+  ghosted: number;
+  deal: number;
+  rejected: number;
+}
+
+export interface SalesAnalytics {
+  funnel: SalesSummary;
+  rejection_reasons: RejectionReasonCount[];
+  rejected_leads: RejectedLead[];
+  weekly: WeeklyFunnelPoint[];
 }

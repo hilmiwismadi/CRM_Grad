@@ -68,8 +68,11 @@ TAG_COLUMN = {
     "ghosted": "ghosted", "deal": "deal", "rejected": "rejected",
 }
 # Furthest-progress ordering (Q2): higher rank wins when a lead has several tags in a day.
-COLUMN_RANK = {"approached": 1, "follow_up": 2, "gmeet": 3,
-               "next_year": 4, "ghosted": 4, "rejected": 4, "deal": 5}
+# Strict total order per user hierarchy: fu < ghosted < next_year < gmeet < rejected < Deal.
+# (Previously next_year/ghosted/rejected were tied at rank 4, causing placement to
+# depend on activity-row order — the "unsynchronized daily vs weekly" bug.)
+COLUMN_RANK = {"approached": 1, "follow_up": 2, "ghosted": 3,
+               "next_year": 4, "gmeet": 5, "rejected": 6, "deal": 7}
 
 # Drag target column -> how to record it (Q3: append a logged interaction).
 COLUMN_TAG = {  # forward/next_year columns map to a representative SOP tag
@@ -80,6 +83,10 @@ COLUMN_STAGE = {  # terminal columns set the pipeline stage directly
     "next_year": "NEXT_YEAR", "ghosted": "GHOSTED", "deal": "DEAL", "rejected": "REJECTED",
 }
 TERMINAL_COLUMNS = ("ghosted", "deal", "rejected")   # set stage directly (no SOP tag exists)
+
+# Rejecting a lead requires picking a reason (enforced server-side in
+# classify_lead). The preset list itself is user-editable, stored in
+# app_settings — see db.get_rejection_reasons / db.set_rejection_reasons.
 
 
 def furthest_column(tags) -> str:

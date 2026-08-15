@@ -48,7 +48,7 @@ export default function LeadInfoPanel({ lead, contacts, onStageChange, onLeadUpd
   }
 
   return (
-    <div className="border-t border-[#222d34] bg-[#111b21] shrink-0 max-h-[40vh] flex flex-col">
+    <div className="border-t border-[#222d34] bg-[#111b21] shrink-0 max-h-[55dvh] lg:max-h-[40vh] flex flex-col">
       <button
         onClick={() => setOpen(!open)}
         className="w-full px-4 py-2.5 flex items-center gap-2 text-sm text-[#8696a0] hover:bg-[#202c33] transition-colors shrink-0"
@@ -58,7 +58,7 @@ export default function LeadInfoPanel({ lead, contacts, onStageChange, onLeadUpd
       </button>
 
       {open && (
-        <div className="px-4 pb-4 space-y-3 overflow-y-auto">  {/* rest stays same */}
+        <div className="px-3 sm:px-4 pb-4 pb-safe space-y-3 overflow-y-auto">  {/* rest stays same */}
           {/* Stage */}
           <div>
             <label className="text-[11px] text-[#667781]">Pipeline Stage</label>
@@ -82,7 +82,7 @@ export default function LeadInfoPanel({ lead, contacts, onStageChange, onLeadUpd
           />
 
           {/* Edit fields */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div>
               <label className="text-[11px] text-[#667781]">Event Title</label>
               <input value={lead.event_title} disabled className="w-full px-2 py-1.5 rounded bg-[#0b141a] text-[#667781] text-sm" />
@@ -128,9 +128,9 @@ export default function LeadInfoPanel({ lead, contacts, onStageChange, onLeadUpd
             {contacts.map(node => {
               const isActive = node.phone === lead.current_phone
               return (
-              <div key={node.id} className={`text-sm ${node.parent_id ? 'ml-6' : ''} ${isActive ? 'bg-[#0a332c] -mx-2 px-2 py-1 rounded' : ''}`}>
-                <div className="text-[#e9edef] flex items-center gap-2">
-                  <span>{isActive ? '▶' : '└─'} 📱 <strong>{node.name || node.phone}</strong></span>
+              <div key={node.id} className={`text-sm ${node.parent_id ? 'ml-3 sm:ml-6' : ''} ${isActive ? 'bg-[#0a332c] -mx-2 px-2 py-1 rounded' : ''}`}>
+                <div className="text-[#e9edef] flex items-center gap-2 flex-wrap">
+                  <span className="min-w-0 break-words">{isActive ? '▶' : '└─'} 📱 <strong>{node.name || node.phone}</strong></span>
                   {node.role && <span className="text-[#8696a0]"> ({node.role})</span>}
                   {node.year && <span className="text-[#667781]"> [{node.year}]</span>}
                   {node.is_first_hand && <span className="text-green-400 font-semibold"> 1st Hand</span>}

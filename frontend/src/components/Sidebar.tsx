@@ -169,17 +169,28 @@ export default function Sidebar({ leads, waReady, waCount, waState, onSync, tota
 
   return (
     <>
-      {/* Toggle button — always visible on the edge */}
+      {/* Toggle button — edge tab. On mobile it hides while the drawer is open
+          (the drawer has its own close button + backdrop). */}
       <button
         onClick={onToggleSidebar}
-        className={`fixed top-1/2 -translate-y-1/2 z-20 w-5 h-12 rounded-l-lg bg-[#202c33] border border-r-0 border-[#374248] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] transition-all flex items-center justify-center text-[10px] ${sidebarOpen ? 'right-64' : 'right-0'}`}
+        className={`fixed top-1/2 -translate-y-1/2 z-30 w-6 h-14 lg:w-5 lg:h-12 rounded-l-lg bg-[#202c33] border border-r-0 border-[#374248] text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] transition-all items-center justify-center text-[10px] ${sidebarOpen ? 'right-64 hidden lg:flex' : 'right-0 flex'}`}
         title={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
       >
         {sidebarOpen ? '▶' : '◀'}
       </button>
 
+      {/* Mobile backdrop */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 top-14 z-20 bg-black/50 lg:hidden" onClick={onToggleSidebar} />
+      )}
+
       {/* Sidebar panel */}
-      <div className={`fixed right-0 top-14 h-[calc(100vh-3.5rem)] bg-[#111b21] border-l border-[#222d34] p-4 overflow-y-auto z-10 transition-all duration-200 ${sidebarOpen ? 'w-64 translate-x-0' : 'w-64 translate-x-full opacity-0 pointer-events-none'}`}>
+      <div className={`fixed right-0 top-14 h-[calc(100dvh-3.5rem)] w-[85vw] max-w-xs lg:w-64 bg-[#111b21] border-l border-[#222d34] p-4 overflow-y-auto z-30 lg:z-10 transition-all duration-200 ${sidebarOpen ? 'translate-x-0' : 'translate-x-full opacity-0 pointer-events-none'}`}>
+        <div className="flex justify-end lg:hidden -mt-1 mb-2">
+          <button onClick={onToggleSidebar} aria-label="Close sidebar"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942]">✕</button>
+        </div>
+
         <Section title="Sync" icon="🔄" open={syncOpen} onToggle={() => setSyncOpen(!syncOpen)}>
           {syncResult && <div className="text-[11px] text-[#8696a0] mb-2">{syncResult}</div>}
           <button onClick={handleSync} disabled={syncing}
@@ -297,8 +308,8 @@ export default function Sidebar({ leads, waReady, waCount, waState, onSync, tota
 
       {/* QR Code Modal */}
       {qrOpen && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center" onClick={closeQrModal}>
-          <div className="bg-[#111b21] border border-[#374248] rounded-xl shadow-2xl w-[460px] max-h-[95vh] overflow-hidden" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={closeQrModal}>
+          <div className="bg-[#111b21] border border-[#374248] rounded-xl shadow-2xl w-full max-w-[460px] max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3 border-b border-[#222d34]">
               <div className="flex items-center gap-2">
                 <span className="text-lg">📱</span>

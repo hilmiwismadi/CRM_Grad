@@ -17,7 +17,7 @@ from seed_templates import seed_templates
 from wa_client import get_wa_status, poll_incoming, phone_matches, send_wa_message, check_wa_number
 from llm_service import generate_reply
 from sync_service import sync_scraper_to_crm
-from db import DB_PATH, report_category_stats, count_total_leads, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
+from db import DB_PATH, overall_funnel_stats, rejection_reasons_breakdown, rejected_leads_list, update_rejection_reasons, get_rejection_reasons, set_rejection_reasons, weekly_conversion_trend, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
 from db import count_users, get_user_by_username, get_user_by_id, list_users, create_user, update_user
 from db import add_lead_state, list_lead_states, get_lead_state, update_lead_state, remove_lead_state, list_lead_activity
 from db import daily_kanban, classify_terminal, remove_lead_from_day
@@ -34,7 +34,17 @@ from pydantic import BaseModel
 # ── In-memory state ────────────────────────────────────────
 
 _event_log: deque = deque(maxlen=200)
-_pending_replies: dict = {}
+
+# How long after a cold outreach we consider a lead "pending a reply".
+# Was 5 minutes (in-memory dict, lost on every restart). Now 72h, sourced
+# from leads.last_contact so it survives pm2 restarts. Cold leads often reply
+# hours or days later — the short TTL was silently dropping most replies
+# (especially LID-routed ones that fall through Layers 1-2).
+PENDING_REPLY_TTL_HOURS = 72
+# Stricter window for the Layer 3 AUTO-CLAIM gate. A reply is only auto-assigned
+# to a pending lead if exactly one lead was contacted within this window.
+# Conservative to avoid cross-assignment when many cold outreaches go out.
+L3_AUTOCLAIM_WINDOW_HOURS = 24
 
 ACTIVE_STAGES = {"LEAD", "FIRST_CONTACT", "CONTACT_HUNT", "NEGOTIATION", "PORTFOLIO_SENT", "MEETING_SETUP"}
 
@@ -42,16 +52,57 @@ def _log_event(source: str, msg: str):
     _event_log.append({"source": source, "message": msg, "timestamp": datetime.now().isoformat()})
 
 def register_pending(phone: str, lead_id: int):
-    _pending_replies[phone] = {"lead_id": lead_id, "until": datetime.now() + timedelta(minutes=5)}
-    if len(_pending_replies) > 20:
-        oldest = min(_pending_replies.items(), key=lambda x: x[1]["until"])[0]
-        del _pending_replies[oldest]
+    # Pending state is now derived from leads.last_contact (updated by the
+    # /api/leads/{id}/send handler at line ~469). This function is kept as a
+    # no-op for call-site compatibility + future instrumentation.
+    return None
 
 def get_active_pending() -> dict:
-    now = datetime.now()
-    active = {p: e for p, e in _pending_replies.items() if e["until"] > now}
-    _pending_replies.clear(); _pending_replies.update(active)
-    return active
+    # Returns {phone: {"lead_id": int}} for every lead whose last_contact falls
+    # within PENDING_REPLY_TTL_HOURS. Source of truth = leads table, so it
+    # survives pm2 restarts (the in-memory dict was wiped on every restart —
+    # 95 of them so far — breaking auto-mapping for any lead contacted before
+    # a restart).
+    cutoff = datetime.now() - timedelta(hours=PENDING_REPLY_TTL_HOURS)
+    rows = list_leads(limit=9999)
+    out = {}
+    for l in rows:
+        lc = l.get("last_contact")
+        if not lc:
+            continue
+        try:
+            lc_dt = datetime.fromisoformat(lc.replace("Z", ""))
+        except Exception:
+            try:
+                lc_dt = datetime.strptime(lc, "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                continue
+        if lc_dt >= cutoff:
+            phone = l.get("current_phone") or ""
+            if phone:
+                out[phone] = {"lead_id": l["id"]}
+    return out
+
+def _pending_within(hours: int) -> list[dict]:
+    # Returns leads contacted within the last `hours` hours, most recent first.
+    cutoff = datetime.now() - timedelta(hours=hours)
+    rows = list_leads(limit=9999)
+    out = []
+    for l in rows:
+        lc = l.get("last_contact")
+        if not lc:
+            continue
+        try:
+            lc_dt = datetime.fromisoformat(lc.replace("Z", ""))
+        except Exception:
+            try:
+                lc_dt = datetime.strptime(lc, "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                continue
+        if lc_dt >= cutoff:
+            out.append(l)
+    out.sort(key=lambda l: l.get("last_contact") or "", reverse=True)
+    return out
 
 # ── Models ──────────────────────────────────────────────────
 
@@ -112,6 +163,10 @@ class StateUpdate(BaseModel):
 class ClassifyPayload(BaseModel):
     column: str
     at_date: Optional[str] = None
+    reasons: Optional[list[str]] = None   # required (>=1) when column == 'rejected'
+
+class RejectionReasonsUpdate(BaseModel):
+    reasons: list[str]
 
 class RemoveFromDayPayload(BaseModel):
     date: str
@@ -332,8 +387,37 @@ def get_activity(lead_id: Optional[int] = None, date: Optional[str] = None,
 
 @app.get("/api/sales-reports/daily")
 def get_daily_kanban(start: str, end: str, _: dict = Depends(current_user)):
-    """Per-day kanban + weekly roll-up, derived from the activity log."""
+    """Per-day kanban + weekly roll-up, derived from the activity log.
+
+    Also auto-upserts the matching sales_reports row with the current kanban
+    snapshot as report_data, so the weekly report stays synchronized with the
+    daily breakdown automatically (no manual save needed).
+    """
     res = daily_kanban(start, end)
+
+    # Auto-populate the weekly sales_reports entry with this kanban snapshot.
+    # This ensures the 'auto weekly report' always reflects the latest daily
+    # breakdown data. Uses the period_start/end as the unique key.
+    try:
+        import json as _json
+        snapshot = {
+            "days": [{"date": d["date"], "total": d["total"],
+                       "columns": {k: len(v) for k, v in d["columns"].items()}}
+                      for d in res["days"]],
+            "week": {"total": res["week"]["total"],
+                      "columns": {k: len(v) for k, v in res["week"]["columns"].items()}},
+            "generated_at": datetime.now().isoformat(),
+        }
+        # Check if a report for this period already exists
+        existing = list_sales_reports()
+        match = next((r for r in existing if r["period_start"] == start and r["period_end"] == end), None)
+        if match:
+            update_sales_report(match["id"], {"report_data": _json.dumps(snapshot), "notes": "Auto-synced from daily kanban"})
+        else:
+            create_sales_report(start, end, _json.dumps(snapshot), "Auto-synced from daily kanban")
+    except Exception as e:
+        _log_event("[API]", f"Auto-report sync failed: {e}")
+
     return {"columns": constants.DAILY_COLUMNS,
             "labels": constants.DAILY_COLUMN_LABELS,
             "days": res["days"], "week": res["week"]}
@@ -354,8 +438,14 @@ def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(curr
                                at_date=data.at_date, log_action="move", log_detail=label)
         return {"ok": True, "state": state, "advanced_stage": advance}
     elif column in constants.TERMINAL_COLUMNS:
+        detail = label
+        if column == "rejected":
+            reasons = [r.strip() for r in (data.reasons or []) if r and r.strip()]
+            if not reasons:
+                raise HTTPException(400, "At least one reason is required when rejecting a lead")
+            detail = json.dumps(reasons)
         stage = classify_terminal(lead_id, column, user_id=user["id"], at_date=data.at_date,
-                                  log_action="move", log_detail=label)
+                                  log_action="move", log_detail=detail)
         return {"ok": True, "stage": stage}
     raise HTTPException(400, "Unknown column")
 
@@ -468,6 +558,16 @@ def send_message(lead_id: int, data: SendDraftPayload):
         chat = add_chat(lead_id, msg_text, is_outgoing=True, is_llm=data.is_llm_generated, sent_wa=True, template_id=data.template_id, contact_phone=phone)
         update_lead(lead_id, {"last_contact": datetime.now().isoformat()})
         register_pending(phone, lead_id)
+        # Learn the recipient's Linked Device ID (LID) at send-time and persist
+        # LID<->lead so future replies (which carry this same LID in message.from)
+        # match via Layer 2 (get_lead_by_internal_id) deterministically — instead
+        # of being dropped as "Unclaimed" (phone-number heuristics can't resolve
+        # LIDs on linked-device sessions).
+        lid = result.get("lid")
+        if lid:
+            lid_clean = str(lid).split("@")[0]
+            map_internal_id(lid_clean, lead_id, phone, "manual")
+            _log_event("[WhatsApp]", f"🔗 LID {lid_clean} -> lead #{lead_id} ({phone})")
         ack = result.get("ack")
         ack_label = {1: "sent", 2: "delivered", 3: "read"}.get(ack, f"ack={ack}" if ack is not None else "")
         preview = msg_text[:50].replace("\n", " ")
@@ -719,18 +819,21 @@ async def process_incoming_once() -> list[dict]:
                     matched_id = mapped["id"]; match_source = "L2:internal_id_map"
 
             # ─── Layer 3 — pending reply → auto-learn (ONLY when unambiguous) ───
-            # Strict rule: only auto-map when EXACTLY ONE pending reply is active,
-            # AND we have NO other leads competing. If >1 pending, skip auto-map
-            # and let Layer 4 handle with confidence guard (no permanent mapping).
+            # Auto-claim an unmapped LID when EXACTLY ONE lead was contacted
+            # within the last L3_AUTOCLAIM_WINDOW_HOURS (24h). The wider
+            # PENDING_REPLY_TTL_HOURS (72h) still keeps them "pending" for
+            # Layer 4 fallback purposes, but auto-claiming is gated more
+            # strictly to avoid cross-assignment when many cold outreaches
+            # are sent in batches.
             if not matched_id:
-                pending = get_active_pending()
-                if len(pending) == 1:
-                    p_phone, p_entry = next(iter(pending.items()))
-                    matched_id = p_entry["lead_id"]
+                recent = _pending_within(L3_AUTOCLAIM_WINDOW_HOURS)
+                if len(recent) == 1:
+                    candidate = recent[0]
+                    matched_id = candidate["id"]
+                    p_phone = candidate.get("current_phone") or ""
                     map_internal_id(phone, matched_id, p_phone, "auto")
-                    match_source = "L3:pending_single"
-                # NOTE: len(pending) > 1 → DO NOT auto-map (was the bug source).
-                # Fall through to Layer 4 which uses confidence guard.
+                    match_source = "L3:pending_single_24h"
+                # len(recent) > 1 → ambiguous, fall through to Layer 4.
 
             # ─── Layer 4 — context fallback (LAST RESORT, confidence-guarded) ───
             # Use the most-recently-contacted lead, BUT:
@@ -826,11 +929,42 @@ class ReportUpdate(BaseModel):
 
 @app.get("/api/sales-reports/summary")
 def get_sales_summary():
-    by_stage = {}
-    for r in report_category_stats():
-        by_stage[r["pipeline_stage"]] = r["cnt"]
-    total = count_total_leads()
-    return {"total_leads": total, "by_stage": by_stage}
+    """All-time funnel stats (see db.overall_funnel_stats) for the top-of-page
+    summary strip — distinct from the weekly kanban roll-up below it."""
+    return overall_funnel_stats()
+
+@app.get("/api/sales-reports/analytics")
+def get_sales_analytics(_: dict = Depends(current_user)):
+    """Conversion Analytics page: all-time funnel + rejection reasons + the
+    per-period outcome trend (one point per saved weekly period)."""
+    return {
+        "funnel": overall_funnel_stats(),
+        "rejection_reasons": rejection_reasons_breakdown(),
+        "rejected_leads": rejected_leads_list(),
+        "weekly": weekly_conversion_trend(),
+    }
+
+class RejectReasonUpdate(BaseModel):
+    reasons: list[str]
+
+@app.post("/api/leads/{lead_id}/reject-reason")
+def edit_reject_reason(lead_id: int, data: RejectReasonUpdate, _: dict = Depends(current_user)):
+    """Correct/backfill the reason(s) on a lead that's already classified
+    rejected (e.g. old rejections logged before reason-capture existed, or a
+    lead that now has more than one reason to record)."""
+    if not update_rejection_reasons(lead_id, data.reasons):
+        raise HTTPException(400, "At least one reason is required, or this lead has no rejection activity to edit")
+    return {"ok": True}
+
+@app.get("/api/settings/rejection-reasons")
+def get_reject_reasons(_: dict = Depends(current_user)):
+    """The preset options offered when rejecting a lead — user-editable from
+    the Conversion Analytics page (see set_reject_reasons below)."""
+    return {"reasons": get_rejection_reasons()}
+
+@app.post("/api/settings/rejection-reasons")
+def set_reject_reasons(data: RejectionReasonsUpdate, _: dict = Depends(current_user)):
+    return {"reasons": set_rejection_reasons(data.reasons)}
 
 @app.get("/api/sales-reports")
 def get_sales_reports():
