@@ -17,7 +17,7 @@ from seed_templates import seed_templates
 from wa_client import get_wa_status, poll_incoming, phone_matches, send_wa_message, check_wa_number
 from llm_service import generate_reply
 from sync_service import sync_scraper_to_crm
-from db import DB_PATH, overall_funnel_stats, rejection_reasons_breakdown, rejected_leads_list, update_rejection_reasons, get_rejection_reasons, set_rejection_reasons, weekly_conversion_trend, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
+from db import DB_PATH, overall_funnel_stats, rejection_reasons_breakdown, rejected_leads_list, funnel_leads_by_bucket, update_rejection_reasons, update_rejection_notes, get_rejection_reasons, set_rejection_reasons, weekly_conversion_trend, list_sales_reports, get_sales_report, create_sales_report, update_sales_report, delete_sales_report
 from db import count_users, get_user_by_username, get_user_by_id, list_users, create_user, update_user
 from db import add_lead_state, list_lead_states, get_lead_state, update_lead_state, remove_lead_state, list_lead_activity
 from db import daily_kanban, classify_terminal, remove_lead_from_day
@@ -167,6 +167,7 @@ class ClassifyPayload(BaseModel):
 
 class RejectionReasonsUpdate(BaseModel):
     reasons: list[str]
+    renames: Optional[dict[str, str]] = None   # old label -> new label, retroactively relabels history
 
 class RemoveFromDayPayload(BaseModel):
     date: str
@@ -443,7 +444,7 @@ def classify_lead(lead_id: int, data: ClassifyPayload, user: dict = Depends(curr
             reasons = [r.strip() for r in (data.reasons or []) if r and r.strip()]
             if not reasons:
                 raise HTTPException(400, "At least one reason is required when rejecting a lead")
-            detail = json.dumps(reasons)
+            detail = json.dumps({"reasons": reasons, "notes": ""})
         stage = classify_terminal(lead_id, column, user_id=user["id"], at_date=data.at_date,
                                   log_action="move", log_detail=detail)
         return {"ok": True, "stage": stage}
@@ -941,6 +942,7 @@ def get_sales_analytics(_: dict = Depends(current_user)):
         "funnel": overall_funnel_stats(),
         "rejection_reasons": rejection_reasons_breakdown(),
         "rejected_leads": rejected_leads_list(),
+        "bucket_leads": funnel_leads_by_bucket(),
         "weekly": weekly_conversion_trend(),
     }
 
@@ -956,6 +958,17 @@ def edit_reject_reason(lead_id: int, data: RejectReasonUpdate, _: dict = Depends
         raise HTTPException(400, "At least one reason is required, or this lead has no rejection activity to edit")
     return {"ok": True}
 
+class RejectNotesUpdate(BaseModel):
+    notes: str
+
+@app.post("/api/leads/{lead_id}/reject-notes")
+def edit_reject_notes(lead_id: int, data: RejectNotesUpdate, _: dict = Depends(current_user)):
+    """Free-text notes on a lead's rejection — separate from the structured
+    reason list, for anything that doesn't fit a preset reason."""
+    if not update_rejection_notes(lead_id, data.notes):
+        raise HTTPException(404, "This lead has no rejection activity to edit")
+    return {"ok": True}
+
 @app.get("/api/settings/rejection-reasons")
 def get_reject_reasons(_: dict = Depends(current_user)):
     """The preset options offered when rejecting a lead — user-editable from
@@ -964,7 +977,7 @@ def get_reject_reasons(_: dict = Depends(current_user)):
 
 @app.post("/api/settings/rejection-reasons")
 def set_reject_reasons(data: RejectionReasonsUpdate, _: dict = Depends(current_user)):
-    return {"reasons": set_rejection_reasons(data.reasons)}
+    return {"reasons": set_rejection_reasons(data.reasons, data.renames)}
 
 @app.get("/api/sales-reports")
 def get_sales_reports():

@@ -166,9 +166,12 @@ export const api = {
   updateRejectReasons: (leadId: number, reasons: string[]) =>
     post<{ ok: boolean }>(`/leads/${leadId}/reject-reason`, { reasons }),
 
+  updateRejectNotes: (leadId: number, notes: string) =>
+    post<{ ok: boolean }>(`/leads/${leadId}/reject-notes`, { notes }),
+
   getRejectionReasons: () => get<{ reasons: string[] }>('/settings/rejection-reasons'),
-  updateRejectionReasons: (reasons: string[]) =>
-    post<{ reasons: string[] }>('/settings/rejection-reasons', { reasons }),
+  updateRejectionReasons: (reasons: string[], renames?: Record<string, string>) =>
+    post<{ reasons: string[] }>('/settings/rejection-reasons', { reasons, renames }),
 
   listSalesReports: () => get<SalesReport[]>('/sales-reports'),
 

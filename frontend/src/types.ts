@@ -202,7 +202,17 @@ export interface RejectedLead {
   current_name: string | null;
   current_phone: string | null;
   reasons: string[];
+  notes: string;
   rejected_at: string | null;
+}
+
+export interface FunnelBucketLead {
+  lead_id: number;
+  event_title: string | null;
+  event_organizer: string | null;
+  current_name: string | null;
+  current_phone: string | null;
+  at: string | null;
 }
 
 export interface WeeklyFunnelPoint {
@@ -221,5 +231,6 @@ export interface SalesAnalytics {
   funnel: SalesSummary;
   rejection_reasons: RejectionReasonCount[];
   rejected_leads: RejectedLead[];
+  bucket_leads: Record<string, FunnelBucketLead[]>;
   weekly: WeeklyFunnelPoint[];
 }

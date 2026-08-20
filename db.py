@@ -602,10 +602,20 @@ def get_rejection_reasons() -> list[str]:
         return list(DEFAULT_REJECTION_REASONS)
 
 
-def set_rejection_reasons(reasons: list[str]) -> list[str]:
+def set_rejection_reasons(reasons: list[str], renames: Optional[dict[str, str]] = None) -> list[str]:
     """Replace the preset reason list. 'Other' is always kept as the last
     entry so there's always a free-text fallback even if the list is edited
-    down to nothing else."""
+    down to nothing else.
+
+    `renames` (old label -> new label) retroactively relabels that reason on
+    every already-rejected lead that has it, BEFORE the new list is saved —
+    so editing a preset in place (e.g. "Platform Fee Mahal" -> "Platform Fee")
+    doesn't fork history into two look-alike bars in rejection_reasons_breakdown()
+    (the old label orphaned on old leads, the new one only on leads rejected
+    after the edit)."""
+    if renames:
+        for old, new in renames.items():
+            rename_rejection_reason(old, new)
     cleaned = [r.strip() for r in reasons if r and r.strip() and r.strip() != "Other"]
     cleaned.append("Other")
     with get_conn() as conn:
@@ -615,6 +625,36 @@ def set_rejection_reasons(reasons: list[str]) -> list[str]:
             (json.dumps(cleaned),),
         )
     return cleaned
+
+
+def rename_rejection_reason(old: str, new: str) -> int:
+    """Relabel one reason string across every already-rejected lead's stored
+    detail (reasons list, preserving notes) — old -> new, deduped per-lead so
+    a lead that already independently has the new label doesn't end up with
+    it twice. Returns how many leads were touched."""
+    old, new = (old or "").strip(), (new or "").strip()
+    if not old or not new or old == new:
+        return 0
+    changed = 0
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, detail FROM lead_activity WHERE tag = 'rejected' AND detail IS NOT NULL"
+        ).fetchall()
+        for row in rows:
+            d = _parse_rejection_detail(row["detail"])
+            if old not in d["reasons"]:
+                continue
+            relabeled, seen = [], set()
+            for r in d["reasons"]:
+                r = new if r == old else r
+                if r not in seen:
+                    relabeled.append(r); seen.add(r)
+            conn.execute(
+                "UPDATE lead_activity SET detail = ? WHERE id = ?",
+                (json.dumps({"reasons": relabeled, "notes": d["notes"]}), row["id"]),
+            )
+            changed += 1
+    return changed
 
 
 # ─── SALES REPORTS ────────────────────────────────────────────
@@ -642,6 +682,12 @@ def _funnel_classification(start_date: Optional[str] = None, end_date: Optional[
         -> that final bucket (most recent final tag wins if it moved more than once)
       - else reached 'gmeet' at least once      -> gmeet
       - else (approached / follow_up tags only) -> follow_up  (the "still pending" bucket)
+
+    'rejected' only counts as a real rejection if the lead had already reached
+    Gmeet by that point — a lead cut off before ever meeting hasn't actually
+    been pitched-and-declined, so it's downgraded to 'next_year' (retry next
+    cycle) instead. This also drops it out of rejection_reasons_breakdown() /
+    rejected_leads_list(), which both key off last_final_col == 'rejected'.
     """
     query = """SELECT a.lead_id, a.tag, a.detail, a.created_at
                FROM lead_activity a
@@ -657,6 +703,7 @@ def _funnel_classification(start_date: Optional[str] = None, end_date: Optional[
 
     ever_approached: set = set()
     reached_gmeet: set = set()
+    last_activity_at: dict = {}   # lead_id -> created_at of its most recent column-defining row (any column)
     last_final_col: dict = {}     # lead_id -> final column (chronologically last one wins)
     last_final_detail: dict = {}  # lead_id -> that final activity row's detail (e.g. rejection reason)
     last_final_at: dict = {}      # lead_id -> that final activity row's created_at
@@ -666,7 +713,10 @@ def _funnel_classification(start_date: Optional[str] = None, end_date: Optional[
             continue  # annotation tag (send_pdf_link etc.) — doesn't move the funnel
         lead = r["lead_id"]
         ever_approached.add(lead)
+        last_activity_at[lead] = r["created_at"]
         if col in FINAL_COLS:
+            if col == "rejected" and lead not in reached_gmeet:
+                col = "next_year"
             last_final_col[lead] = col
             last_final_detail[lead] = r["detail"]
             last_final_at[lead] = r["created_at"]
@@ -676,6 +726,7 @@ def _funnel_classification(start_date: Optional[str] = None, end_date: Optional[
     return {
         "ever_approached": ever_approached,
         "reached_gmeet": reached_gmeet,
+        "last_activity_at": last_activity_at,
         "last_final_col": last_final_col,
         "last_final_detail": last_final_detail,
         "last_final_at": last_final_at,
@@ -722,20 +773,59 @@ def period_funnel_stats(start_date: str, end_date: str) -> dict:
     return _bucketize(_funnel_classification(start_date, end_date))
 
 
-def _parse_reasons(detail: Optional[str]) -> list[str]:
-    """Rejection reasons are stored as a JSON array in lead_activity.detail
-    (a lead can have more than one). Falls back to treating older, pre-multi-
-    reason rows — plain text like "Rejected" or a single reason string — as
-    a one-item list, so historical data still displays correctly."""
+def funnel_leads_by_bucket() -> dict[str, list[dict]]:
+    """Every lead, grouped into the same buckets as overall_funnel_stats(),
+    each entry carrying identity fields + an 'at' timestamp (when the lead
+    entered that bucket) so the All-Time Lead Breakdown bar can expand into a
+    chronological (oldest-first) list per bucket on click."""
+    c = _funnel_classification()
+    with get_conn() as conn:
+        lead_rows = conn.execute(
+            "SELECT id, event_title, event_organizer, current_name, current_phone, created_at FROM leads"
+        ).fetchall()
+
+    buckets: dict[str, list] = {k: [] for k in
+        ("not_approached", "follow_up", "gmeet", "next_year", "ghosted", "deal", "rejected")}
+    for row in lead_rows:
+        lead_id = row["id"]
+        if lead_id not in c["ever_approached"]:
+            bucket, at = "not_approached", row["created_at"]
+        elif lead_id in c["last_final_col"]:
+            bucket, at = c["last_final_col"][lead_id], c["last_final_at"][lead_id]
+        elif lead_id in c["reached_gmeet"]:
+            bucket, at = "gmeet", c["last_activity_at"].get(lead_id)
+        else:
+            bucket, at = "follow_up", c["last_activity_at"].get(lead_id)
+        buckets[bucket].append({
+            "lead_id": lead_id,
+            "event_title": row["event_title"],
+            "event_organizer": row["event_organizer"],
+            "current_name": row["current_name"],
+            "current_phone": row["current_phone"],
+            "at": at,
+        })
+    for lst in buckets.values():
+        lst.sort(key=lambda x: x["at"] or "")
+    return buckets
+
+
+def _parse_rejection_detail(detail: Optional[str]) -> dict:
+    """Rejection detail is stored as {"reasons": [...], "notes": "..."} JSON.
+    Falls back for older rows: a bare JSON array (pre-notes) or plain text
+    like "Rejected" (pre-multi-reason), so historical data still displays
+    correctly."""
     if not detail:
-        return []
+        return {"reasons": [], "notes": ""}
     try:
         parsed = json.loads(detail)
+        if isinstance(parsed, dict):
+            reasons = parsed.get("reasons") or []
+            return {"reasons": [str(x) for x in reasons if x], "notes": str(parsed.get("notes") or "")}
         if isinstance(parsed, list):
-            return [str(x) for x in parsed if x]
+            return {"reasons": [str(x) for x in parsed if x], "notes": ""}
     except (ValueError, TypeError):
         pass
-    return [detail]
+    return {"reasons": [detail], "notes": ""}
 
 
 def rejection_reasons_breakdown() -> list[dict]:
@@ -747,7 +837,7 @@ def rejection_reasons_breakdown() -> list[dict]:
     for lead, col in c["last_final_col"].items():
         if col != "rejected":
             continue
-        reasons = _parse_reasons(c["last_final_detail"].get(lead)) or ["Unspecified"]
+        reasons = _parse_rejection_detail(c["last_final_detail"].get(lead))["reasons"] or ["Unspecified"]
         for reason in reasons:
             counts[reason] = counts.get(reason, 0) + 1
     return sorted(
@@ -758,8 +848,10 @@ def rejection_reasons_breakdown() -> list[dict]:
 
 def rejected_leads_list() -> list[dict]:
     """Every lead currently classified 'rejected' — identity + the reasons
-    (plural) captured at reject-time + when — for the Rejection Reasons list
-    on the analytics page (and its inline reason editor)."""
+    (plural) and free-text notes captured at reject-time + when — for the
+    Rejection Reasons list on the analytics page (and its inline editors).
+    Sorted oldest-first so the page can number rows chronologically (#1 =
+    first rejection)."""
     c = _funnel_classification()
     rejected_ids = [lead for lead, col in c["last_final_col"].items() if col == "rejected"]
     if not rejected_ids:
@@ -772,27 +864,43 @@ def rejected_leads_list() -> list[dict]:
             rejected_ids,
         ).fetchall()
     leads_by_id = {r["id"]: dict(r) for r in rows}
-    out = [
-        {
+    out = []
+    for lid in rejected_ids:
+        d = _parse_rejection_detail(c["last_final_detail"].get(lid))
+        out.append({
             "lead_id": lid,
             "event_title": leads_by_id.get(lid, {}).get("event_title"),
             "event_organizer": leads_by_id.get(lid, {}).get("event_organizer"),
             "current_name": leads_by_id.get(lid, {}).get("current_name"),
             "current_phone": leads_by_id.get(lid, {}).get("current_phone"),
-            "reasons": _parse_reasons(c["last_final_detail"].get(lid)) or ["Unspecified"],
+            "reasons": d["reasons"] or ["Unspecified"],
+            "notes": d["notes"],
             "rejected_at": c["last_final_at"].get(lid),
-        }
-        for lid in rejected_ids
-    ]
-    out.sort(key=lambda x: x["rejected_at"] or "", reverse=True)
+        })
+    out.sort(key=lambda x: x["rejected_at"] or "")
     return out
+
+
+def _rejection_row(lead_id: int) -> tuple:
+    """(activity_row_id, current {"reasons", "notes"}) for a lead's most
+    recent rejection, or (None, empty) if it was never rejected."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT id, detail FROM lead_activity
+               WHERE lead_id = ? AND tag = 'rejected' AND action IN ('classify', 'move')
+               ORDER BY id DESC LIMIT 1""",
+            (lead_id,),
+        ).fetchone()
+    if not row:
+        return None, {"reasons": [], "notes": ""}
+    return row["id"], _parse_rejection_detail(row["detail"])
 
 
 def update_rejection_reasons(lead_id: int, reasons: list[str]) -> bool:
     """Edit the reason list on a lead's most recent 'rejected' activity row,
-    in place — does not create a new activity entry or change its timestamp.
-    Lets old rejections (logged before reason-capture existed, or logged with
-    the wrong reason) be corrected/expanded from the analytics page."""
+    preserving its notes — in place, no new activity entry or timestamp
+    change. Lets old rejections (logged before reason-capture existed, or
+    logged with the wrong reason) be corrected/expanded from the analytics page."""
     cleaned, seen = [], set()
     for r in reasons:
         r = (r or "").strip()
@@ -800,16 +908,25 @@ def update_rejection_reasons(lead_id: int, reasons: list[str]) -> bool:
             cleaned.append(r); seen.add(r)
     if not cleaned:
         return False
+    row_id, current = _rejection_row(lead_id)
+    if row_id is None:
+        return False
     with get_conn() as conn:
-        row = conn.execute(
-            """SELECT id FROM lead_activity
-               WHERE lead_id = ? AND tag = 'rejected' AND action IN ('classify', 'move')
-               ORDER BY id DESC LIMIT 1""",
-            (lead_id,),
-        ).fetchone()
-        if not row:
-            return False
-        conn.execute("UPDATE lead_activity SET detail = ? WHERE id = ?", (json.dumps(cleaned), row["id"]))
+        conn.execute("UPDATE lead_activity SET detail = ? WHERE id = ?",
+                     (json.dumps({"reasons": cleaned, "notes": current["notes"]}), row_id))
+    return True
+
+
+def update_rejection_notes(lead_id: int, notes: str) -> bool:
+    """Edit the free-text notes on a lead's most recent 'rejected' activity
+    row, preserving its reasons — in place, no new activity entry or
+    timestamp change."""
+    row_id, current = _rejection_row(lead_id)
+    if row_id is None:
+        return False
+    with get_conn() as conn:
+        conn.execute("UPDATE lead_activity SET detail = ? WHERE id = ?",
+                     (json.dumps({"reasons": current["reasons"], "notes": (notes or "").strip()}), row_id))
     return True
 
 
