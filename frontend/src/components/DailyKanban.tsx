@@ -107,6 +107,17 @@ export default function DailyKanban({ start, end }: { start: string; end: string
     try { await api.classifyLead(leadId, 'rejected', date, reasons) } finally { load() }
   }
 
+  // Touch-friendly equivalent of dragging a card into a column. HTML5 drag
+  // events never fire for touch input (real phones, and Chrome's device-
+  // emulation mode), so the logger modal — which opens on tap — carries the
+  // same action. Routed through onDrop so Rejected still asks for reasons.
+  async function moveFromModal(column: string) {
+    if (!loggerTarget) return
+    const { lead, date } = loggerTarget
+    setLoggerTarget(null)
+    await onDrop(lead.id, column, date)
+  }
+
   // Remove a mistakenly-added lead from a day's board (undoes that day's entries).
   async function removeFromDay(leadId: number, date: string) {
     if (!window.confirm(`Remove this lead from the board for ${date}?`)) return
@@ -299,6 +310,19 @@ export default function DailyKanban({ start, end }: { start: string; end: string
                 <span className="text-[10px] text-[#667781] font-normal ml-2">· {loggerTarget.date}</span></h3>
               <button onClick={() => { setLoggerTarget(null); load() }}
                 className="text-[#8696a0] hover:text-[#e9edef] text-xs">Close</button>
+            </div>
+
+            {/* Move to column — the tap-driven path, since drag needs a mouse */}
+            <div className="mb-3 pb-3 border-b border-[#222d34]">
+              <div className="text-[10px] text-[#667781] uppercase tracking-wide font-semibold mb-1.5">Move to</div>
+              <div className="flex flex-wrap gap-1.5">
+                {COLS.map(c => (
+                  <button key={c.key} onClick={() => moveFromModal(c.key)}
+                    className={`px-2.5 py-1.5 rounded-full text-[11px] font-medium border transition-colors hover:brightness-125 ${c.color}`}>
+                    {c.icon} {c.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <InteractionLogger leadId={loggerTarget.lead.id} atDate={loggerTarget.date} onChanged={load} />
