@@ -9,6 +9,12 @@ crm.db.predeploy-*
 # Local redundancy backups pulled from VPS (production data — never commit)
 db-backups/
 
+# User-uploaded media (SOP/FAQ images, video, etc.) — can get large; transferred via
+# scp during deploy instead of git, to keep repo size sane. Existing tracked files
+# under uploads/ (e.g. the legacy template PDF) are unaffected — this only stops NEW
+# files from being added.
+uploads/
+
 # Environment
 .env
 .auth_secret

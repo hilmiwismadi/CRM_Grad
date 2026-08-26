@@ -2,7 +2,7 @@
 FastAPI Backend for CRM Chat (Vite + React frontend)
 Wraps existing db.py, llm_service.py, wa_client.py, sync_service.py
 """
-import json, os, sys, sqlite3, shutil, asyncio
+import json, os, sys, sqlite3, shutil, asyncio, secrets
 from datetime import datetime, timedelta
 from typing import Optional
 from collections import deque
@@ -21,6 +21,11 @@ from db import DB_PATH, overall_funnel_stats, rejection_reasons_breakdown, rejec
 from db import count_users, get_user_by_username, get_user_by_id, list_users, create_user, update_user
 from db import add_lead_state, list_lead_states, get_lead_state, update_lead_state, remove_lead_state, list_lead_activity
 from db import daily_kanban, classify_terminal, remove_lead_from_day
+from db import (
+    get_sop_folder, get_sop_folder_by_slug, list_sop_folders, create_sop_folder, update_sop_folder, delete_sop_folder,
+    list_sop_articles, get_sop_article, get_sop_article_by_slug, create_sop_article, update_sop_article, delete_sop_article,
+    create_sop_step, update_sop_step, delete_sop_step,
+)
 import auth
 import constants
 
@@ -176,6 +181,39 @@ class AddToBoardPayload(BaseModel):
     date: str
     source: Optional[str] = None   # 'manual' | 'database'
 
+class SopFolderCreate(BaseModel):
+    name: str
+    parent_id: Optional[int] = None
+    audience: str = "internal"   # 'internal' | 'client' — which knowledge base this folder belongs to
+
+class SopFolderUpdate(BaseModel):
+    name: Optional[str] = None
+    parent_id: Optional[int] = None
+    order_index: Optional[int] = None
+
+class SopArticleCreate(BaseModel):
+    folder_id: int
+    title: str
+    summary: Optional[str] = None
+
+class SopArticleUpdate(BaseModel):
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    folder_id: Optional[int] = None
+    is_published: Optional[bool] = None
+    order_index: Optional[int] = None
+    slug: Optional[str] = None
+
+class SopStepCreate(BaseModel):
+    parent_id: Optional[int] = None
+    title: str
+    description_html: Optional[str] = ""
+
+class SopStepUpdate(BaseModel):
+    title: Optional[str] = None
+    description_html: Optional[str] = None
+    order_index: Optional[int] = None
+
 # ── Auth helpers ─────────────────────────────────────────────
 
 def _public_user(u: dict) -> dict:
@@ -266,12 +304,16 @@ async def log_requests(request, call_next):
 
 # Whole-app auth gate: every /api/* call needs a valid token except the login endpoint.
 # (/uploads stays public so WA-shared PDF links keep working; /ws is gated in its handler.)
+# /api/faq/* is the client-facing FAQ — deliberately public, same reasoning as /uploads,
+# so a shared FAQ link works for a client who has no CRM login (see 9.SOPinternalnFAQ.md §6).
+# Only GET routes exist under /api/faq/*; all SOP/FAQ writes live under /api/sop/* and stay gated.
 _AUTH_EXEMPT = {"/api/auth/login"}
 
 @app.middleware("http")
 async def auth_gate(request: Request, call_next):
     path = request.url.path
-    if request.method == "OPTIONS" or not path.startswith("/api") or path in _AUTH_EXEMPT:
+    if (request.method == "OPTIONS" or not path.startswith("/api") or path in _AUTH_EXEMPT
+            or path.startswith("/api/faq/")):
         return await call_next(request)
     token = _extract_token(request.headers.get("authorization"))
     if not auth.verify_token(token or ""):
@@ -466,6 +508,144 @@ def remove_from_day(lead_id: int, data: RemoveFromDayPayload, _: dict = Depends(
     """Remove a mistakenly-added lead from a day's kanban board."""
     removed = remove_lead_from_day(lead_id, data.date)
     return {"ok": True, "removed": removed}
+
+# ═══════════════════════════════════════════════════════════
+# SOP Internal / Client FAQ — Knowledge Base
+# (see Context/9.SOPinternalnFAQ.md — folders > articles > nested steps,
+#  shared tables, split by `audience`. /api/sop/* = internal, auth-gated.
+#  /api/faq/* = client-facing, public — exempted in auth_gate above.)
+# ═══════════════════════════════════════════════════════════
+
+@app.get("/api/sop/folders")
+def sop_list_folders(audience: str = "internal", _: dict = Depends(current_user)):
+    if audience not in ("internal", "client"):
+        raise HTTPException(400, "Invalid audience")
+    return list_sop_folders(audience)
+
+@app.get("/api/sop/folders/by-slug/{slug}")
+def sop_get_folder_by_slug(slug: str, _: dict = Depends(current_user)):
+    """Resolves a folder deep-link like /sop/offer to its folder (and audience)."""
+    folder = get_sop_folder_by_slug(slug)
+    if not folder:
+        raise HTTPException(404, "Folder not found")
+    return folder
+
+@app.post("/api/sop/folders")
+def sop_create_folder(data: SopFolderCreate, _: dict = Depends(require_manager)):
+    if not data.name.strip():
+        raise HTTPException(400, "Folder name is required")
+    if data.audience not in ("internal", "client"):
+        raise HTTPException(400, "Invalid audience")
+    return create_sop_folder(data.audience, data.name.strip(), data.parent_id)
+
+@app.post("/api/sop/folders/{folder_id}")
+def sop_update_folder(folder_id: int, data: SopFolderUpdate, _: dict = Depends(require_manager)):
+    updates = {k: v for k, v in data.model_dump().items() if v is not None}
+    result = update_sop_folder(folder_id, updates)
+    if not result:
+        raise HTTPException(404, "Folder not found")
+    return result
+
+@app.post("/api/sop/folders/{folder_id}/delete")
+def sop_delete_folder(folder_id: int, _: dict = Depends(require_manager)):
+    if not delete_sop_folder(folder_id):
+        raise HTTPException(404, "Folder not found")
+    return {"ok": True}
+
+@app.get("/api/sop/articles")
+def sop_list_articles(folder_id: Optional[int] = None, _: dict = Depends(current_user)):
+    return list_sop_articles(folder_id=folder_id)
+
+@app.get("/api/sop/articles/{article_id}")
+def sop_get_article(article_id: int, _: dict = Depends(current_user)):
+    article = get_sop_article(article_id)
+    if not article:
+        raise HTTPException(404, "Article not found")
+    return article
+
+@app.post("/api/sop/articles")
+def sop_create_article(data: SopArticleCreate, user: dict = Depends(require_manager)):
+    if not data.title.strip():
+        raise HTTPException(400, "Title is required")
+    folder = get_sop_folder(data.folder_id)
+    if not folder:
+        raise HTTPException(404, "Folder not found")
+    return create_sop_article({
+        "folder_id": data.folder_id, "audience": folder["audience"],
+        "title": data.title.strip(), "summary": data.summary,
+        "created_by": user["id"],
+    })
+
+@app.post("/api/sop/articles/{article_id}")
+def sop_update_article(article_id: int, data: SopArticleUpdate, _: dict = Depends(require_manager)):
+    updates = {k: v for k, v in data.model_dump().items() if v is not None}
+    result = update_sop_article(article_id, updates)
+    if not result:
+        raise HTTPException(404, "Article not found")
+    return result
+
+@app.post("/api/sop/articles/{article_id}/delete")
+def sop_delete_article(article_id: int, _: dict = Depends(require_manager)):
+    if not delete_sop_article(article_id):
+        raise HTTPException(404, "Article not found")
+    return {"ok": True}
+
+@app.post("/api/sop/articles/{article_id}/steps")
+def sop_create_step(article_id: int, data: SopStepCreate, _: dict = Depends(require_manager)):
+    if not get_sop_article(article_id):
+        raise HTTPException(404, "Article not found")
+    if not data.title.strip():
+        raise HTTPException(400, "Step title is required")
+    return create_sop_step(article_id, data.parent_id, data.title.strip(), data.description_html or "")
+
+@app.post("/api/sop/steps/{step_id}")
+def sop_update_step(step_id: int, data: SopStepUpdate, _: dict = Depends(require_manager)):
+    updates = {k: v for k, v in data.model_dump().items() if v is not None}
+    result = update_sop_step(step_id, updates)
+    if not result:
+        raise HTTPException(404, "Step not found")
+    return result
+
+@app.post("/api/sop/steps/{step_id}/delete")
+def sop_delete_step(step_id: int, _: dict = Depends(require_manager)):
+    if not delete_sop_step(step_id):
+        raise HTTPException(404, "Step not found")
+    return {"ok": True}
+
+@app.post("/api/sop/upload")
+async def sop_upload_media(file: UploadFile = File(...), _: dict = Depends(require_manager)):
+    """Image/video upload for step descriptions — separate uploads/sop/ subfolder,
+    stricter mime allow-list than the template-PDF upload."""
+    ctype = file.content_type or ""
+    if not (ctype.startswith("image/") or ctype.startswith("video/")):
+        raise HTTPException(400, "Only image or video files are accepted")
+    sop_dir = UPLOAD_DIR / "sop"
+    sop_dir.mkdir(exist_ok=True)
+    stem = Path(file.filename or "file").stem
+    safe = "".join(c for c in stem if c.isalnum() or c in " _-").strip() or "file"
+    ext = Path(file.filename or "").suffix.lower()
+    fname = f"{safe}_{secrets.token_hex(4)}{ext}"
+    dest = sop_dir / fname
+    with dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"url": f"/uploads/sop/{fname}"}
+
+# ── Client FAQ (public — no auth; see auth_gate exemption above) ──
+
+@app.get("/api/faq/folders")
+def faq_list_folders():
+    return list_sop_folders("client")
+
+@app.get("/api/faq/articles")
+def faq_list_articles(folder_id: int):
+    return list_sop_articles(folder_id=folder_id, audience="client", published_only=True)
+
+@app.get("/api/faq/articles/{slug}")
+def faq_get_article(slug: str):
+    article = get_sop_article_by_slug(slug, audience="client", published_only=True)
+    if not article:
+        raise HTTPException(404, "Article not found")
+    return article
 
 # ═══════════════════════════════════════════════════════════
 # REST Endpoints

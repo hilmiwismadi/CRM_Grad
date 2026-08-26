@@ -234,3 +234,45 @@ export interface SalesAnalytics {
   bucket_leads: Record<string, FunnelBucketLead[]>;
   weekly: WeeklyFunnelPoint[];
 }
+
+// ── SOP Internal / Client FAQ knowledge base ──
+export type SopAudience = 'internal' | 'client';
+
+export interface SopFolder {
+  id: number;
+  audience: SopAudience;
+  name: string;
+  slug: string;
+  parent_id: number | null;
+  order_index: number;
+  created_at: string;
+}
+
+export interface SopArticleSummary {
+  id: number;
+  folder_id: number;
+  audience: SopAudience;
+  title: string;
+  slug: string;
+  summary: string | null;
+  is_published: number;
+  order_index: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SopStep {
+  id: number;
+  article_id: number;
+  parent_id: number | null;
+  order_index: number;
+  title: string;
+  description_html: string | null;
+  created_at: string;
+  updated_at: string;
+  children: SopStep[];
+}
+
+export interface SopArticle extends SopArticleSummary {
+  steps: SopStep[];
+}

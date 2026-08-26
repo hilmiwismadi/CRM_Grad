@@ -61,6 +61,19 @@ def init_db():
             conn.execute("UPDATE lead_activity SET event_date = date(created_at) WHERE event_date IS NULL")
         except sqlite3.OperationalError:
             pass
+        try:
+            # Folder deep-links (/sop/<slug>) — added after sop_folders already existed on some
+            # local DBs; fresh installs get `slug` straight from CREATE TABLE below, so this
+            # ALTER fails (column exists) and is silently skipped there.
+            conn.execute("ALTER TABLE sop_folders ADD COLUMN slug TEXT")
+            for row in conn.execute("SELECT id, name FROM sop_folders WHERE slug IS NULL").fetchall():
+                base = _slugify(row["name"])
+                slug, i = base, 2
+                while conn.execute("SELECT id FROM sop_folders WHERE slug = ? AND id != ?", (slug, row["id"])).fetchone():
+                    slug = f"{base}-{i}"; i += 1
+                conn.execute("UPDATE sop_folders SET slug = ? WHERE id = ?", (slug, row["id"]))
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS leads (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -230,6 +243,49 @@ def init_db():
                 value       TEXT NOT NULL,
                 updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
             );
+
+            -- ─── SOP Internal / Client FAQ knowledge base (additive) ──
+            CREATE TABLE IF NOT EXISTS sop_folders (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                audience    TEXT NOT NULL,   -- 'internal' | 'client'
+                name        TEXT NOT NULL,
+                slug        TEXT,            -- e.g. 'offer' -> /sop/offer ; unique, app-generated
+                parent_id   INTEGER REFERENCES sop_folders(id) ON DELETE CASCADE,
+                order_index INTEGER NOT NULL DEFAULT 0,
+                created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_sop_folders_audience ON sop_folders(audience);
+            CREATE INDEX IF NOT EXISTS idx_sop_folders_parent   ON sop_folders(parent_id);
+            CREATE INDEX IF NOT EXISTS idx_sop_folders_slug     ON sop_folders(slug);
+
+            CREATE TABLE IF NOT EXISTS sop_articles (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                folder_id    INTEGER NOT NULL REFERENCES sop_folders(id) ON DELETE CASCADE,
+                audience     TEXT NOT NULL,   -- denormalized copy of folder.audience
+                title        TEXT NOT NULL,
+                slug         TEXT NOT NULL UNIQUE,
+                summary      TEXT,
+                is_published INTEGER NOT NULL DEFAULT 1,
+                order_index  INTEGER NOT NULL DEFAULT 0,
+                created_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_sop_articles_folder ON sop_articles(folder_id);
+            CREATE INDEX IF NOT EXISTS idx_sop_articles_slug   ON sop_articles(slug);
+
+            CREATE TABLE IF NOT EXISTS sop_steps (
+                id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                article_id        INTEGER NOT NULL REFERENCES sop_articles(id) ON DELETE CASCADE,
+                parent_id         INTEGER REFERENCES sop_steps(id) ON DELETE CASCADE,
+                order_index       INTEGER NOT NULL DEFAULT 0,
+                title             TEXT NOT NULL,
+                description_html  TEXT,
+                created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_sop_steps_article ON sop_steps(article_id);
+            CREATE INDEX IF NOT EXISTS idx_sop_steps_parent  ON sop_steps(parent_id);
         """)
 
 # ─── LEAD CRUD ───────────────────────────────────────────────
@@ -1391,3 +1447,239 @@ def list_lead_activity(lead_id: Optional[int] = None, date: Optional[str] = None
     with get_conn() as conn:
         rows = conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
+
+
+# ─── SOP Internal / Client FAQ — Knowledge base CRUD ──────────
+# Folders/articles/steps are shared by both audiences (see 9.SOPinternalnFAQ.md);
+# 'internal' (auth-gated) and 'client' (public /api/faq) are just different filters
+# over the same tables/service functions.
+
+def _slugify(text: str) -> str:
+    import re
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return s or "article"
+
+
+def _unique_slug(base: str, table: str = "sop_articles", exclude_id: Optional[int] = None) -> str:
+    # `table` is always one of our own two constants below, never request input — safe to interpolate.
+    with get_conn() as conn:
+        slug = base
+        i = 2
+        while True:
+            q = f"SELECT id FROM {table} WHERE slug = ?"
+            params: list = [slug]
+            if exclude_id is not None:
+                q += " AND id != ?"
+                params.append(exclude_id)
+            if not conn.execute(q, params).fetchone():
+                return slug
+            slug = f"{base}-{i}"
+            i += 1
+
+
+def get_sop_folder(folder_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM sop_folders WHERE id = ?", (folder_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_sop_folder_by_slug(slug: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM sop_folders WHERE slug = ?", (slug,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_sop_folders(audience: str) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM sop_folders WHERE audience = ? ORDER BY order_index, id",
+            (audience,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_sop_folder(audience: str, name: str, parent_id: Optional[int] = None) -> dict:
+    slug = _unique_slug(_slugify(name), table="sop_folders")
+    with get_conn() as conn:
+        n = conn.execute(
+            "SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM sop_folders WHERE audience = ? AND parent_id IS ?",
+            (audience, parent_id),
+        ).fetchone()["n"]
+        cur = conn.execute(
+            "INSERT INTO sop_folders (audience, name, slug, parent_id, order_index) VALUES (?, ?, ?, ?, ?)",
+            (audience, name, slug, parent_id, n),
+        )
+        row = conn.execute("SELECT * FROM sop_folders WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def update_sop_folder(folder_id: int, data: dict) -> Optional[dict]:
+    allowed = {"name", "parent_id", "order_index"}
+    updates = {k: v for k, v in data.items() if k in allowed}
+    if not updates:
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM sop_folders WHERE id = ?", (folder_id,)).fetchone()
+        return dict(row) if row else None
+    sets = ", ".join(f"{k} = ?" for k in updates)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE sop_folders SET {sets} WHERE id = ?", list(updates.values()) + [folder_id])
+        row = conn.execute("SELECT * FROM sop_folders WHERE id = ?", (folder_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_sop_folder(folder_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM sop_folders WHERE id = ?", (folder_id,))
+    return cur.rowcount > 0
+
+
+def list_sop_articles(folder_id: Optional[int] = None, audience: Optional[str] = None,
+                      published_only: bool = False) -> list[dict]:
+    clauses, params = [], []
+    if folder_id is not None:
+        clauses.append("folder_id = ?"); params.append(folder_id)
+    if audience:
+        clauses.append("audience = ?"); params.append(audience)
+    if published_only:
+        clauses.append("is_published = 1")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"""SELECT id, folder_id, audience, title, slug, summary, is_published, order_index,
+                       created_at, updated_at
+                FROM sop_articles {where} ORDER BY order_index, id""",
+            params,
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _build_step_tree(flat: list[dict]) -> list[dict]:
+    by_parent: dict = {}
+    for s in flat:
+        by_parent.setdefault(s["parent_id"], []).append(s)
+
+    def attach(node: dict) -> dict:
+        node = dict(node)
+        node["children"] = [attach(c) for c in by_parent.get(node["id"], [])]
+        return node
+
+    return [attach(s) for s in by_parent.get(None, [])]
+
+
+def list_sop_steps(article_id: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM sop_steps WHERE article_id = ? ORDER BY order_index, id",
+            (article_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_sop_article(article_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM sop_articles WHERE id = ?", (article_id,)).fetchone()
+    if not row:
+        return None
+    article = dict(row)
+    article["steps"] = _build_step_tree(list_sop_steps(article_id))
+    return article
+
+
+def get_sop_article_by_slug(slug: str, audience: Optional[str] = None,
+                            published_only: bool = False) -> Optional[dict]:
+    clauses, params = ["slug = ?"], [slug]
+    if audience:
+        clauses.append("audience = ?"); params.append(audience)
+    if published_only:
+        clauses.append("is_published = 1")
+    with get_conn() as conn:
+        row = conn.execute(
+            f"SELECT * FROM sop_articles WHERE {' AND '.join(clauses)}", params
+        ).fetchone()
+    if not row:
+        return None
+    article = dict(row)
+    article["steps"] = _build_step_tree(list_sop_steps(article["id"]))
+    return article
+
+
+def create_sop_article(data: dict) -> dict:
+    slug = _unique_slug(_slugify(data["title"]))
+    with get_conn() as conn:
+        n = conn.execute(
+            "SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM sop_articles WHERE folder_id = ?",
+            (data["folder_id"],),
+        ).fetchone()["n"]
+        cur = conn.execute(
+            """INSERT INTO sop_articles (folder_id, audience, title, slug, summary, created_by, order_index)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (data["folder_id"], data["audience"], data["title"], slug,
+             data.get("summary"), data.get("created_by"), n),
+        )
+        row = conn.execute("SELECT * FROM sop_articles WHERE id = ?", (cur.lastrowid,)).fetchone()
+    article = dict(row)
+    article["steps"] = []
+    return article
+
+
+def update_sop_article(article_id: int, data: dict) -> Optional[dict]:
+    allowed = {"title", "summary", "folder_id", "is_published", "order_index", "slug"}
+    updates = {k: v for k, v in data.items() if k in allowed}
+    if "slug" in updates:
+        updates["slug"] = _unique_slug(_slugify(updates["slug"]), exclude_id=article_id)
+    if "is_published" in updates:
+        updates["is_published"] = int(bool(updates["is_published"]))
+    if updates:
+        updates["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        sets = ", ".join(f"{k} = ?" for k in updates)
+        with get_conn() as conn:
+            conn.execute(f"UPDATE sop_articles SET {sets} WHERE id = ?", list(updates.values()) + [article_id])
+    return get_sop_article(article_id)
+
+
+def delete_sop_article(article_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM sop_articles WHERE id = ?", (article_id,))
+    return cur.rowcount > 0
+
+
+def create_sop_step(article_id: int, parent_id: Optional[int], title: str, description_html: str = "") -> dict:
+    with get_conn() as conn:
+        n = conn.execute(
+            "SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM sop_steps WHERE article_id = ? AND parent_id IS ?",
+            (article_id, parent_id),
+        ).fetchone()["n"]
+        cur = conn.execute(
+            """INSERT INTO sop_steps (article_id, parent_id, order_index, title, description_html)
+               VALUES (?, ?, ?, ?, ?)""",
+            (article_id, parent_id, n, title, description_html),
+        )
+        row = conn.execute("SELECT * FROM sop_steps WHERE id = ?", (cur.lastrowid,)).fetchone()
+    step = dict(row)
+    step["children"] = []
+    return step
+
+
+def update_sop_step(step_id: int, data: dict) -> Optional[dict]:
+    allowed = {"title", "description_html", "order_index"}
+    updates = {k: v for k, v in data.items() if k in allowed}
+    if updates:
+        updates["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        sets = ", ".join(f"{k} = ?" for k in updates)
+        with get_conn() as conn:
+            conn.execute(f"UPDATE sop_steps SET {sets} WHERE id = ?", list(updates.values()) + [step_id])
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM sop_steps WHERE id = ?", (step_id,)).fetchone()
+    if not row:
+        return None
+    step = dict(row)
+    step["children"] = _build_step_tree(
+        [s for s in list_sop_steps(step["article_id"]) if s["parent_id"] == step_id]
+    )
+    return step
+
+
+def delete_sop_step(step_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM sop_steps WHERE id = ?", (step_id,))
+    return cur.rowcount > 0

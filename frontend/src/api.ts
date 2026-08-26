@@ -1,4 +1,4 @@
-import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, SalesAnalytics, User, LeadState, DailyKanbanResponse, ActivityRow } from './types';
+import type { Lead, Chat, Template, ContactNode, WaStatus, SyncLog, SalesReport, SalesSummary, SalesAnalytics, User, LeadState, DailyKanbanResponse, ActivityRow, SopFolder, SopArticle, SopArticleSummary, SopStep } from './types';
 
 const BASE = '/api';
 
@@ -183,4 +183,41 @@ export const api = {
 
   deleteSalesReport: (id: number) =>
     post<{ ok: boolean }>(`/sales-reports/${id}/delete`),
+
+  // ── SOP admin (auth required) — manages BOTH the internal SOP and the
+  // client-facing FAQ content; audience selects which knowledge base ──
+  sop: {
+    listFolders: (audience: 'internal' | 'client' = 'internal') =>
+      get<SopFolder[]>(`/sop/folders?audience=${audience}`),
+    getFolderBySlug: (slug: string) => get<SopFolder>(`/sop/folders/by-slug/${encodeURIComponent(slug)}`),
+    createFolder: (name: string, audience: 'internal' | 'client' = 'internal', parentId?: number | null) =>
+      post<SopFolder>('/sop/folders', { name, audience, parent_id: parentId ?? null }),
+    updateFolder: (id: number, data: Partial<{ name: string; parent_id: number | null; order_index: number }>) =>
+      post<SopFolder>(`/sop/folders/${id}`, data),
+    deleteFolder: (id: number) => post<{ ok: boolean }>(`/sop/folders/${id}/delete`),
+
+    listArticles: (folderId?: number) =>
+      get<SopArticleSummary[]>(`/sop/articles${folderId ? `?folder_id=${folderId}` : ''}`),
+    getArticle: (id: number) => get<SopArticle>(`/sop/articles/${id}`),
+    createArticle: (data: { folder_id: number; title: string; summary?: string }) =>
+      post<SopArticle>('/sop/articles', data),
+    updateArticle: (id: number, data: Partial<{ title: string; summary: string; folder_id: number; is_published: boolean; order_index: number; slug: string }>) =>
+      post<SopArticle>(`/sop/articles/${id}`, data),
+    deleteArticle: (id: number) => post<{ ok: boolean }>(`/sop/articles/${id}/delete`),
+
+    createStep: (articleId: number, data: { parent_id?: number | null; title: string; description_html?: string }) =>
+      post<SopStep>(`/sop/articles/${articleId}/steps`, data),
+    updateStep: (id: number, data: Partial<{ title: string; description_html: string; order_index: number }>) =>
+      post<SopStep>(`/sop/steps/${id}`, data),
+    deleteStep: (id: number) => post<{ ok: boolean }>(`/sop/steps/${id}/delete`),
+
+    uploadMedia: (file: File) => postFile<{ url: string }>('/sop/upload', file),
+  },
+
+  // ── Client FAQ (public, no auth) ──
+  faq: {
+    listFolders: () => get<SopFolder[]>('/faq/folders'),
+    listArticles: (folderId: number) => get<SopArticleSummary[]>(`/faq/articles?folder_id=${folderId}`),
+    getArticle: (slug: string) => get<SopArticle>(`/faq/articles/${encodeURIComponent(slug)}`),
+  },
 };
