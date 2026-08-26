@@ -46,16 +46,35 @@ export default function StepEditor({ articleId, steps, onChanged, depth = 0 }: P
     onChanged()
   }
 
+  // Shift a step out of / into nesting. Outdent: promote one level up, inserted right
+  // after its former parent. Indent: demote under its immediately preceding sibling.
+  const handleOutdent = async (step: SopStep) => {
+    await api.sop.outdentStep(step.id)
+    onChanged()
+  }
+  const handleIndent = async (step: SopStep) => {
+    await api.sop.indentStep(step.id)
+    onChanged()
+  }
+
   return (
     <div className={depth > 0 ? 'pl-5 border-l border-[#222d34] mt-3 space-y-3' : 'space-y-3'}>
       {steps.map((step, i) => (
         <div key={step.id} className="bg-[#111b21] border border-[#222d34] rounded-lg p-3">
           <div className="flex items-start gap-2">
-            <div className="flex flex-col gap-0.5 mt-1 shrink-0">
-              <button disabled={i === 0} onClick={() => handleMove(step, -1)} title="Move up"
-                className="w-5 h-5 text-[10px] rounded text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] disabled:opacity-20 disabled:hover:bg-transparent">▲</button>
-              <button disabled={i === steps.length - 1} onClick={() => handleMove(step, 1)} title="Move down"
-                className="w-5 h-5 text-[10px] rounded text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] disabled:opacity-20 disabled:hover:bg-transparent">▼</button>
+            <div className="flex gap-0.5 mt-1 shrink-0">
+              <div className="flex flex-col gap-0.5">
+                <button disabled={i === 0} onClick={() => handleMove(step, -1)} title="Move up"
+                  className="w-5 h-5 text-[10px] rounded text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] disabled:opacity-20 disabled:hover:bg-transparent">▲</button>
+                <button disabled={i === steps.length - 1} onClick={() => handleMove(step, 1)} title="Move down"
+                  className="w-5 h-5 text-[10px] rounded text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] disabled:opacity-20 disabled:hover:bg-transparent">▼</button>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <button disabled={depth === 0} onClick={() => handleOutdent(step)} title="Shift out (promote one level, become a step in its own right)"
+                  className="w-5 h-5 text-[10px] rounded text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] disabled:opacity-20 disabled:hover:bg-transparent">◀</button>
+                <button disabled={i === 0} onClick={() => handleIndent(step)} title="Shift in (become a sub-step of the step above)"
+                  className="w-5 h-5 text-[10px] rounded text-[#8696a0] hover:text-[#e9edef] hover:bg-[#2a3942] disabled:opacity-20 disabled:hover:bg-transparent">▶</button>
+              </div>
             </div>
 
             <div className="flex-1 min-w-0 space-y-2">

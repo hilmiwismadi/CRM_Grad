@@ -24,7 +24,7 @@ from db import daily_kanban, classify_terminal, remove_lead_from_day
 from db import (
     get_sop_folder, get_sop_folder_by_slug, list_sop_folders, create_sop_folder, update_sop_folder, delete_sop_folder,
     list_sop_articles, get_sop_article, get_sop_article_by_slug, create_sop_article, update_sop_article, delete_sop_article,
-    create_sop_step, update_sop_step, delete_sop_step,
+    create_sop_step, update_sop_step, delete_sop_step, outdent_sop_step, indent_sop_step,
 )
 import auth
 import constants
@@ -611,6 +611,22 @@ def sop_delete_step(step_id: int, _: dict = Depends(require_manager)):
     if not delete_sop_step(step_id):
         raise HTTPException(404, "Step not found")
     return {"ok": True}
+
+@app.post("/api/sop/steps/{step_id}/outdent")
+def sop_outdent_step(step_id: int, _: dict = Depends(require_manager)):
+    """Promote a step one level up (out of its parent), inserted right after that parent."""
+    result = outdent_sop_step(step_id)
+    if not result:
+        raise HTTPException(400, "Step not found, or already top-level")
+    return result
+
+@app.post("/api/sop/steps/{step_id}/indent")
+def sop_indent_step(step_id: int, _: dict = Depends(require_manager)):
+    """Demote a step one level down, becoming the last child of its preceding sibling."""
+    result = indent_sop_step(step_id)
+    if not result:
+        raise HTTPException(400, "Step not found, or no preceding sibling to indent under")
+    return result
 
 @app.post("/api/sop/upload")
 async def sop_upload_media(file: UploadFile = File(...), _: dict = Depends(require_manager)):

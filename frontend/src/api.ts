@@ -210,6 +210,8 @@ export const api = {
     updateStep: (id: number, data: Partial<{ title: string; description_html: string; order_index: number }>) =>
       post<SopStep>(`/sop/steps/${id}`, data),
     deleteStep: (id: number) => post<{ ok: boolean }>(`/sop/steps/${id}/delete`),
+    outdentStep: (id: number) => post<SopStep>(`/sop/steps/${id}/outdent`),
+    indentStep: (id: number) => post<SopStep>(`/sop/steps/${id}/indent`),
 
     uploadMedia: (file: File) => postFile<{ url: string }>('/sop/upload', file),
   },

@@ -1683,3 +1683,66 @@ def delete_sop_step(step_id: int) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM sop_steps WHERE id = ?", (step_id,))
     return cur.rowcount > 0
+
+
+def _reload_step(step_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM sop_steps WHERE id = ?", (step_id,)).fetchone()
+    if not row:
+        return None
+    step = dict(row)
+    step["children"] = _build_step_tree(
+        [s for s in list_sop_steps(step["article_id"]) if s["parent_id"] == step_id]
+    )
+    return step
+
+
+def outdent_sop_step(step_id: int) -> Optional[dict]:
+    """Promote a step one level up: it becomes a top-level-relative sibling of its
+    current parent, inserted right after that parent (not just appended at the end —
+    matches how outliners like Notion/Workflowy behave). No-op (returns None) if the
+    step is already top-level. Can never create a cycle: moving toward the root."""
+    with get_conn() as conn:
+        step = conn.execute("SELECT * FROM sop_steps WHERE id = ?", (step_id,)).fetchone()
+        if not step or step["parent_id"] is None:
+            return None
+        parent = conn.execute("SELECT * FROM sop_steps WHERE id = ?", (step["parent_id"],)).fetchone()
+        new_parent_id = parent["parent_id"]
+        insert_after = parent["order_index"]
+        conn.execute(
+            "UPDATE sop_steps SET order_index = order_index + 1 "
+            "WHERE article_id = ? AND parent_id IS ? AND order_index > ?",
+            (step["article_id"], new_parent_id, insert_after),
+        )
+        conn.execute(
+            "UPDATE sop_steps SET parent_id = ?, order_index = ?, updated_at = datetime('now') WHERE id = ?",
+            (new_parent_id, insert_after + 1, step_id),
+        )
+    return _reload_step(step_id)
+
+
+def indent_sop_step(step_id: int) -> Optional[dict]:
+    """Demote a step one level down: it becomes the last child of its immediately
+    preceding sibling. No-op (returns None) if there's no preceding sibling. Can
+    never create a cycle: siblings can't be each other's descendants."""
+    with get_conn() as conn:
+        step = conn.execute("SELECT * FROM sop_steps WHERE id = ?", (step_id,)).fetchone()
+        if not step:
+            return None
+        siblings = conn.execute(
+            "SELECT * FROM sop_steps WHERE article_id = ? AND parent_id IS ? ORDER BY order_index, id",
+            (step["article_id"], step["parent_id"]),
+        ).fetchall()
+        idx = next((i for i, s in enumerate(siblings) if s["id"] == step_id), None)
+        if idx is None or idx == 0:
+            return None
+        new_parent = siblings[idx - 1]
+        n = conn.execute(
+            "SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM sop_steps WHERE article_id = ? AND parent_id = ?",
+            (step["article_id"], new_parent["id"]),
+        ).fetchone()["n"]
+        conn.execute(
+            "UPDATE sop_steps SET parent_id = ?, order_index = ?, updated_at = datetime('now') WHERE id = ?",
+            (new_parent["id"], n, step_id),
+        )
+    return _reload_step(step_id)
