@@ -8,9 +8,11 @@ import StepEditor from './StepEditor'
 // Internal SOP knowledge base — a standalone route (/sop), NOT one of App.tsx's tabs.
 // Reuses the CRM's login (via Root.tsx) but is otherwise a fully separate page/layout,
 // per the "routing terpisah dari CRM" requirement (Context/9.SOPinternalnFAQ.md §8.1).
-function slugFromPath(): string | null {
+// URL shape is /sop/<folder-slug>(/<article-slug>) — the article segment is optional,
+// so a bare /sop/<folder-slug> still just opens the folder's article list.
+function pathSegments(): string[] {
   const m = window.location.pathname.match(/^\/sop\/(.+)$/)
-  return m ? decodeURIComponent(m[1]) : null
+  return m ? decodeURIComponent(m[1]).split('/').filter(Boolean) : []
 }
 
 export default function SopPage({ user, onLogout }: { user: User; onLogout: () => void }) {
@@ -24,6 +26,7 @@ export default function SopPage({ user, onLogout }: { user: User; onLogout: () =
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [addingFolder, setAddingFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
+  const [pendingArticleSlug, setPendingArticleSlug] = useState<string | null>(null)
   const canManage = user.role === 'manager'
 
   const loadFolders = useCallback(() => {
@@ -39,25 +42,42 @@ export default function SopPage({ user, onLogout }: { user: User; onLogout: () =
     loadFolders().finally(() => setLoading(false))
   }, [loadFolders])
 
-  // /sop/<folder-slug> deep link — resolve once on mount, switch to the folder's own
-  // audience tab, and select it (see Context/9.SOPinternalnFAQ.md — "opening folder
-  // should have endpoint slug").
+  // /sop/<folder-slug>(/<article-slug>) deep link — resolve once on mount, switch to the
+  // folder's own audience tab, select it, and (if an article segment is present) queue it
+  // to be opened once that folder's article list has loaded (see Context/9.SOPinternalnFAQ.md
+  // — "opening folder should have endpoint slug").
   useEffect(() => {
-    const slug = slugFromPath()
-    if (!slug) return
-    api.sop.getFolderBySlug(slug).then(f => {
+    const [folderSlug, articleSlug] = pathSegments()
+    if (!folderSlug) return
+    api.sop.getFolderBySlug(folderSlug).then(f => {
       setAudience(f.audience)
       setSelectedFolder(f)
+      if (articleSlug) setPendingArticleSlug(articleSlug)
     }).catch(() => {})
   }, [])
 
   useEffect(() => {
     if (!selectedFolder) { setArticles([]); return }
-    api.sop.listArticles(selectedFolder.id).then(setArticles).catch(() => {})
+    api.sop.listArticles(selectedFolder.id).then(list => {
+      setArticles(list)
+      if (pendingArticleSlug) {
+        const match = list.find(a => a.slug === pendingArticleSlug)
+        setPendingArticleSlug(null)
+        if (match) openArticle(match.id, selectedFolder)
+      }
+    }).catch(() => {})
+    // pendingArticleSlug is read, not depended on — it must only fire once, right after
+    // the deep-link's folder resolves, not on every subsequent folder switch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFolder])
 
-  const openArticle = (id: number) => {
-    api.sop.getArticle(id).then(a => { setArticle(a); setEditMode(false) })
+  const openArticle = (id: number, folder?: SopFolder | null) => {
+    api.sop.getArticle(id).then(a => {
+      setArticle(a)
+      setEditMode(false)
+      const f = folder ?? selectedFolder
+      if (f) window.history.pushState({}, '', `/sop/${f.slug}/${a.slug}`)
+    })
   }
 
   const refetchArticle = () => {
@@ -100,6 +120,7 @@ export default function SopPage({ user, onLogout }: { user: User; onLogout: () =
     setArticles(prev => [...prev, a])
     setArticle(a)
     setEditMode(true)
+    window.history.pushState({}, '', `/sop/${selectedFolder.slug}/${a.slug}`)
   }
 
   const handleDeleteArticle = async () => {
@@ -107,6 +128,7 @@ export default function SopPage({ user, onLogout }: { user: User; onLogout: () =
     await api.sop.deleteArticle(article.id)
     setArticles(prev => prev.filter(a => a.id !== article.id))
     setArticle(null)
+    if (selectedFolder) window.history.pushState({}, '', `/sop/${selectedFolder.slug}`)
   }
 
   const handleTogglePublish = async () => {
@@ -222,7 +244,7 @@ export default function SopPage({ user, onLogout }: { user: User; onLogout: () =
 
           {article && (
             <div className="max-w-3xl mx-auto p-4 sm:p-6">
-              <button onClick={() => setArticle(null)} className="text-xs text-[#8696a0] hover:text-[#e9edef] mb-3">
+              <button onClick={() => { setArticle(null); if (selectedFolder) window.history.pushState({}, '', `/sop/${selectedFolder.slug}`) }} className="text-xs text-[#8696a0] hover:text-[#e9edef] mb-3">
                 ← Back to {selectedFolder?.name}
               </button>
 
